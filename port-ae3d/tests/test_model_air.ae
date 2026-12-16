@@ -1,0 +1,165 @@
+// The flight model in the air (flight.model), alone: no engine, the ground
+// far below. Pitch and roll rates and limits, self-centring, the banked
+// turn, vy = speed x sin(pitch), the stall, speed traded for height at the
+// 1.6 scale (attempt 14).
+
+import std.spec
+import flight.model
+import flight.model (Flight, Controls)
+
+extern sin(x: float) -> float
+extern exp(x: float) -> float
+
+const DT = 0.01
+
+deep(x: float, z: float, ctx: ptr) -> float { return 0.0 - 1000.0 }
+
+hold(f: *Flight, c: Controls, seconds: float) {
+    t = 0.0
+    while t < seconds - 0.000001 {
+        model.step(f, c, DT, deep, null)
+        t = t + DT
+    }
+}
+
+cruising() -> *Flight {
+    f = model.flight()
+    model.airborne(f, 0.0, 300.0, 0.0, 0.0, 30.0)
+    f.throttle = 0.5
+    return f
+}
+
+attitude(fw: @keep ptr) {
+    spec.describe(fw, "attitude") {
+        spec.it("full elevator pitches the nose up at 1.15 rad/s") callback {
+            f = cruising()
+            model.step(f, model.controls(0.0, 1.0, 0.0, false), 0.1, deep, null)
+            spec.assert_near(f.pitch, 0.115, 0.000001)
+        }
+        spec.it("to no more than 1.15 rad") callback {
+            f = cruising()
+            f.speed = 80.0
+            hold(f, model.controls(1.0, 1.0, 0.0, false), 1.5)
+            spec.assert_near(f.pitch, 1.15, 0.000001)
+        }
+        spec.it("let go, the nose comes back toward level") callback {
+            f = cruising()
+            f.pitch = 0.5
+            model.step(f, model.idle(), 0.1, deep, null)
+            spec.assert_near(f.pitch, 0.5 * exp(0.0 - 0.08), 0.000001)
+        }
+        spec.it("the ailerons bank toward 0.9 rad") callback {
+            f = cruising()
+            model.step(f, model.controls(0.0, 0.0, 1.0, false), 0.1, deep, null)
+            spec.assert_near(f.roll, 0.9 * (1.0 - exp(0.0 - 0.5)), 0.000001)
+            hold(f, model.controls(0.0, 0.0, 1.0, false), 3.0)
+            spec.assert_near(f.roll, 0.9, 0.001)
+        }
+        spec.it("a left bank turns left: the heading down, the nose toward -x") callback {
+            f = cruising()
+            hold(f, model.controls(0.0, 0.0, 1.0, false), 2.0)
+            spec.assert_true(f.heading < 0.0 - 0.5, "heading ${f.heading}")
+            spec.assert_true(f.x < 0.0 - 5.0, "x ${f.x}")
+        }
+        spec.it("the turn's rate is 1.1 x sin(roll)") callback {
+            f = cruising()
+            f.roll = 0.9
+            h = f.heading
+            model.step(f, model.controls(0.0, 0.0, 1.0, false), DT, deep, null)
+            spec.assert_near(h - f.heading, sin(0.9) * 1.1 * DT, 0.000001)
+        }
+    }
+}
+
+path(fw: @keep ptr) {
+    spec.describe(fw, "the path follows the nose") {
+        spec.it("vy = speed x sin(pitch)") callback {
+            f = cruising()
+            f.pitch = 0.3
+            before = f.speed
+            model.step(f, model.controls(0.0, 1.0, 0.0, false), DT, deep, null)
+            spec.assert_near(f.vy, before * sin(f.pitch), 0.000001)
+        }
+        spec.it("level at cruise, it holds its height") callback {
+            f = cruising()
+            hold(f, model.controls(0.0, 0.0, 0.0, false), 1.0)
+            spec.assert_near(f.y, 300.0, 0.000001)
+        }
+        spec.it("nose up, it climbs") callback {
+            f = cruising()
+            f.pitch = 0.3
+            model.step(f, model.controls(0.0, 1.0, 0.0, false), DT, deep, null)
+            spec.assert_near(f.y, 300.0 + sin(0.3 + 1.15 * DT) * 30.0 * DT, 0.000001)
+        }
+    }
+}
+
+stall(fw: @keep ptr) {
+    spec.describe(fw, "the stall") {
+        spec.it("under 16 m/s it sinks (V_STALL - v) x 0.9 m/s more") callback {
+            f = cruising()
+            f.speed = 10.0
+            f.throttle = 0.0
+            model.step(f, model.idle(), DT, deep, null)
+            // level nose, then the sink, the nose drops after the move
+            spec.assert_near(f.y, 300.0 - 6.0 * 0.9 * DT, 0.000001)
+        }
+        spec.it("and the nose drops 1.4 rad/s") callback {
+            f = cruising()
+            f.speed = 10.0
+            f.pitch = 0.4
+            model.step(f, model.controls(0.0, 1.0, 0.0, false), DT, deep, null)
+            spec.assert_near(f.pitch, 0.4 + 1.15 * DT - 1.4 * DT, 0.000001)
+        }
+        spec.it("says so: stalled") callback {
+            f = cruising()
+            f.speed = 15.9
+            spec.assert_true(model.stalled(f))
+            f.speed = 17.0
+            spec.assert_false(model.stalled(f))
+        }
+    }
+}
+
+energy(fw: @keep ptr) {
+    spec.describe(fw, "speed for height (attempt 14)") {
+        spec.it("full throttle, level: thrust against drag, to about 33 m/s") callback {
+            f = cruising()
+            f.throttle = 1.0
+            hold(f, model.idle(), 60.0)
+            spec.assert_near(f.speed, 34.16, 0.05)
+        }
+        spec.it("full throttle with the nose held up bleeds into the stall") callback {
+            f = cruising()
+            f.throttle = 1.0
+            f.speed = 30.0
+            hold(f, model.controls(1.0, 1.0, 0.0, false), 7.0)
+            spec.assert_true(f.speed < model.V_STALL, "speed ${f.speed} after 7 s nose up")
+        }
+        spec.it("diving with the nose full down gains more than 10 m/s in 3 s") callback {
+            f = cruising()
+            f.speed = 30.0
+            hold(f, model.controls(0.0, 0.0 - 1.0, 0.0, false), 3.0)
+            spec.assert_true(f.speed > 40.0, "speed ${f.speed}")
+        }
+        spec.it("climbing costs 1.6 x g x sin(pitch)") callback {
+            f = cruising()
+            f.throttle = 0.0
+            f.pitch = 0.5
+            f.speed = 30.0
+            model.step(f, model.controls(0.0, 1.0, 0.0, false), DT, deep, null)
+            p = 0.5 + 1.15 * DT
+            spec.assert_near(f.speed, 30.0 - (0.012 * 900.0 + 9.8 * sin(p) * 1.6) * DT, 0.000001)
+        }
+    }
+}
+
+main() {
+    fw = spec.init()
+    println("the flight model in the air (flight.model)")
+    attitude(fw)
+    path(fw)
+    stall(fw)
+    energy(fw)
+    return spec.run_summary(fw)
+}

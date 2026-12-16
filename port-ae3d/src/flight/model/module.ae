@@ -1,0 +1,242 @@
+// flight.model: the aeroplane's flight, with no engine in it. A state, the
+// controls in, a step of dt seconds, the state out, over a ground given as a
+// function of (x, z). The keyboard, a gamepad and a demo's script all make
+// the same Controls, so a demo flies this model and a test flies it too.
+//
+// The feel is the original's, number for number (README "Flight model" and
+// attempts 4, 5, 9 and 14):
+//
+// - On the GROUND the throttle accelerates, the brake decelerates, rolling
+//   resistance and drag always; the nose wheel steers, less when slow; the
+//   plane lifts off only with the nose pulled up above 0.95 x V_STALL.
+// - In the AIR the elevator pitches at PITCH_RATE to +-MAX_PITCH and the
+//   nose self-centres when let go; the ailerons bank toward 0.9 rad and the
+//   bank turns the heading. The flight path follows the nose
+//   (vy = speed x sin(pitch), attempt 5); below V_STALL it sinks and the
+//   nose drops. Speed: thrust against drag and gravity along the path,
+//   scaled 1.6 (attempt 14: nose-up bleeds into the stall, dives hand the
+//   speed back).
+// - Touchdown is judged only from the AIR: faster than TOUCHDOWN_VS down
+//   crashes (reset after 3 s); slower lands and keeps rolling, wherever it
+//   is (attempt 9); level contact becomes GROUND with nothing said (attempt 4).
+//
+// The signs, written down once (attempt 7): heading 0 faces -z and grows
+// turning right, so the nose's horizontal direction is (sin h, -cos h); a
+// positive pitch is nose up; a positive roll is the left wing down (a bank
+// to the left, which turns the heading down). The drawn model's yaw is
+// minus the heading (`yaw`).
+
+extern sin(x: float) -> float
+extern cos(x: float) -> float
+extern exp(x: float) -> float
+
+const GROUND = 0
+const AIR = 1
+const CRASHED = 2
+
+const RUNWAY_Y = 6.0
+const GEAR_H = 1.02          // the wheels' bottom under the plane's origin
+const THRUST = 14.0          // m/s^2 at full throttle
+const DRAG = 0.012
+const ROLL_GRAV = 5.0
+const BRAKE = 9.0
+const V_STALL = 16.0         // below this the wing cannot hold the plane up
+const PITCH_RATE = 1.15      // rad/s at full elevator
+const ROLL_RATE = 2.4        // rad/s at full aileron
+const GRAV = 9.8
+const MAX_PITCH = 1.15       // rad (~66 deg)
+const TOUCHDOWN_VS = 12.0    // m/s down: slower lands, faster crashes
+const CLIMB_SCALE = 1.6      // gravity along the path, arcade (attempt 14)
+const RESET_AFTER = 3.0      // seconds after a crash
+const START_Z = 560.0        // attempt 3: the take-off roll uses the whole strip
+
+// What a step said, for the messages.
+const SAID_NOTHING = 0
+const SAID_AIRBORNE = 1
+const SAID_LANDED = 2
+const SAID_CRASHED = 3
+const SAID_RESET = 4
+
+struct Flight {
+    mode: int
+    x: float
+    y: float
+    z: float
+    heading: float
+    pitch: float
+    roll: float
+    speed: float
+    vy: float
+    throttle: float
+    reset_timer: float
+    said: int            // this step's news (SAID_*)
+}
+
+// The controls as numbers: throttle +1 up / -1 down, pitch +1 nose up,
+// roll +1 bank left, the brake held. Sticks give anything between.
+struct Controls {
+    throttle: float
+    pitch: float
+    roll: float
+    brake: bool
+}
+
+clampf(v: float, a: float, b: float) -> float {
+    if v < a { return a }
+    if v > b { return b }
+    return v
+}
+
+lerp(a: float, b: float, t: float) -> float { return a + (b - a) * t }
+
+absf(v: float) -> float {
+    if v < 0.0 { return 0.0 - v }
+    return v
+}
+
+controls(throttle: float, pitch: float, roll: float, brake: bool) -> Controls {
+    return Controls { throttle: throttle, pitch: pitch, roll: roll, brake: brake }
+}
+
+idle() -> Controls { return controls(0.0, 0.0, 0.0, false) }
+
+// On the runway's threshold, facing down it, the engine idle.
+flight() -> *Flight {
+    f = heap.new(Flight)
+    reset(f)
+    return f
+}
+
+reset(f: *Flight) {
+    f.mode = GROUND
+    f.x = 0.0
+    f.y = RUNWAY_Y + 0.2 + GEAR_H
+    f.z = START_Z
+    f.heading = 0.0
+    f.pitch = 0.0
+    f.roll = 0.0
+    f.speed = 0.0
+    f.vy = 0.0
+    f.throttle = 0.0
+    f.reset_timer = 0.0
+    f.said = SAID_NOTHING
+}
+
+// In the air at (x, y, z), facing `heading`, at `speed`.
+airborne(f: *Flight, x: float, y: float, z: float, heading: float, speed: float) {
+    reset(f)
+    f.mode = AIR
+    f.x = x
+    f.y = y
+    f.z = z
+    f.heading = heading
+    f.speed = speed
+}
+
+// The nose's horizontal direction.
+forward_x(f: *Flight) -> float { return sin(f.heading) }
+forward_z(f: *Flight) -> float { return 0.0 - cos(f.heading) }
+
+// The drawn model's turn about y (attempt 7).
+yaw(f: *Flight) -> float { return 0.0 - f.heading }
+
+// Height over the sea, as the HUD shows it.
+altitude(f: *Flight) -> float { return f.y - GEAR_H }
+
+stalled(f: *Flight) -> bool { return f.mode == AIR && f.speed < V_STALL }
+
+// One step of dt seconds over `ground(x, z, ground_ctx)`.
+step(f: *Flight, c: Controls, dt: float, ground: fn(float, float, ptr) -> float, ground_ctx: ptr) {
+    f.said = SAID_NOTHING
+    if f.mode != CRASHED {
+        if c.throttle > 0.0 { f.throttle = clampf(f.throttle + c.throttle * dt * 0.55, 0.0, 1.0) }
+        if c.throttle < 0.0 { f.throttle = clampf(f.throttle + c.throttle * dt * 0.7, 0.0, 1.0) }
+    }
+    if f.mode == GROUND {
+        on_ground(f, c, dt, ground, ground_ctx)
+    } else if f.mode == AIR {
+        in_air(f, c, dt, ground, ground_ctx)
+    } else {
+        f.reset_timer = f.reset_timer - dt
+        if f.reset_timer <= 0.0 {
+            reset(f)
+            f.said = SAID_RESET
+        }
+    }
+}
+
+on_ground(f: *Flight, c: Controls, dt: float, ground: fn(float, float, ptr) -> float, ground_ctx: ptr) {
+    brake = 0.0
+    if c.brake { brake = BRAKE }
+    a = f.throttle * THRUST - DRAG * f.speed * f.speed - ROLL_GRAV * 0.15 - brake
+    f.speed = f.speed + a * dt
+    if f.speed < 0.0 { f.speed = 0.0 }
+    f.x = f.x + forward_x(f) * f.speed * dt
+    f.z = f.z + forward_z(f) * f.speed * dt
+    f.y = call(ground, f.x, f.z, ground_ctx) + GEAR_H
+    f.pitch = 0.0
+    f.vy = 0.0
+    // the nose wheel: a left steer turns the heading down, less when slow
+    steer = clampf(c.roll, 0.0 - 1.0, 1.0)
+    f.heading = f.heading - steer * 0.5 * dt * clampf(f.speed / 8.0, 0.0, 1.0)
+    f.roll = lerp(f.roll, steer * 0.06, 1.0 - exp(0.0 - 6.0 * dt))
+    // lift-off: fast enough, and the nose pulled up
+    if c.pitch > 0.0 && f.speed > V_STALL * 0.95 {
+        f.mode = AIR
+        f.pitch = 0.18
+        f.said = SAID_AIRBORNE
+    }
+}
+
+in_air(f: *Flight, c: Controls, dt: float, ground: fn(float, float, ptr) -> float, ground_ctx: ptr) {
+    pitch_in = clampf(c.pitch, 0.0 - 1.0, 1.0)
+    roll_in = clampf(c.roll, 0.0 - 1.0, 1.0)
+    f.pitch = clampf(f.pitch + pitch_in * PITCH_RATE * dt, 0.0 - MAX_PITCH, MAX_PITCH)
+    if absf(pitch_in) < 0.01 { f.pitch = lerp(f.pitch, 0.0, 1.0 - exp(0.0 - 0.8 * dt)) }    // self-centres
+    f.roll = lerp(f.roll, roll_in * 0.9, 1.0 - exp(0.0 - 5.0 * dt))
+    f.heading = f.heading - sin(f.roll) * 1.1 * dt                                       // banked turns
+
+    // the path follows the nose; vy from the attitude (attempt 5)
+    cp = cos(f.pitch)
+    f.x = f.x + sin(f.heading) * cp * f.speed * dt
+    f.y = f.y + sin(f.pitch) * f.speed * dt
+    f.z = f.z - cos(f.heading) * cp * f.speed * dt
+    f.vy = f.speed * sin(f.pitch)
+
+    // too slow to fly: it sinks, and the nose drops
+    if f.speed < V_STALL {
+        f.y = f.y - (V_STALL - f.speed) * 0.9 * dt
+        f.pitch = f.pitch - 1.4 * dt
+        if f.pitch < 0.0 - MAX_PITCH { f.pitch = 0.0 - MAX_PITCH }
+    }
+
+    // thrust against drag and gravity along the path, scaled (attempt 14)
+    f.speed = f.speed + (f.throttle * THRUST - DRAG * f.speed * f.speed - GRAV * sin(f.pitch) * CLIMB_SCALE) * dt
+    if f.speed < 0.0 { f.speed = 0.0 }
+
+    // touchdown, judged here only
+    ground_y = call(ground, f.x, f.z, ground_ctx) + GEAR_H
+    if f.y <= ground_y {
+        if f.vy < 0.0 - TOUCHDOWN_VS {
+            f.mode = CRASHED
+            f.speed = 0.0
+            f.vy = 0.0
+            f.reset_timer = RESET_AFTER
+            f.said = SAID_CRASHED
+        } else {
+            descending = f.vy < 0.0 - 0.5
+            f.mode = GROUND
+            f.y = ground_y
+            f.pitch = 0.0
+            f.roll = 0.0
+            f.vy = 0.0
+            if descending { f.said = SAID_LANDED }
+        }
+    }
+}
+
+mode_name(f: *Flight) -> string {
+    if f.mode == GROUND { return "GROUND" }
+    if f.mode == AIR { return "AIR" }
+    return "CRASHED"
+}

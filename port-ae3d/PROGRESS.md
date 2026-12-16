@@ -62,3 +62,23 @@ Build, play, look:
   one island. Every case seen failing against a broken copy.
 - Not yet: from 1,500 m the fog (600 to 3,600 m, as the original) leaves the
   island pale; the original does the same. The sea's sparkle is strong.
+
+## Phase 3: the flight model, headless (done)
+
+- `flight.model`: the state (mode, position, heading, pitch, roll, speed, vy,
+  throttle, the reset timer, and what the step said: AIRBORNE, LANDED,
+  CRASHED, RESET), the controls as numbers (throttle, pitch, roll, brake:
+  keys, a stick and a demo all make the same), and `step(f, c, dt, ground,
+  ctx)` over a ground given as a function. Every constant keeps its original
+  name and value; the sign conventions of attempt 7 are written once, in the
+  module's head. No engine in it.
+- One difference of form: the throttle, pitch and roll are axes (-1..1), so a
+  stick or a demo can give half; full keys are exactly the original.
+- tests/test_model_ground.ae (15), test_model_air.ae (16), test_touchdown.ae
+  (10). Each case seen failing against a broken copy of the model (40 or so
+  mutants: rates, limits, signs, the 1.6 scale, the crash threshold, the
+  reset time, auto-reset after a landing, judging the roll, ...).
+- Numbers worth knowing, from the suites: full throttle with the nose held up
+  from rest lifts off after 2.2 s and 11.5 m; level at full throttle the
+  speed settles at 34.2 m/s; seven seconds of full nose-up at full throttle
+  end in the stall; three seconds of full nose-down gain over 10 m/s.

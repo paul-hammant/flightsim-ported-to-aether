@@ -1,0 +1,138 @@
+// Touchdown (flight.model): judged only when the plane comes down from the
+// air. Faster than 12 m/s down crashes and resets after 3 s; slower lands
+// and keeps rolling where it is (attempt 9: no auto-reset); level contact
+// becomes GROUND with nothing said (attempt 4); rolling is never judged.
+
+import std.spec
+import flight.model
+import flight.model (Flight, Controls)
+
+extern asin(x: float) -> float
+
+const DT = 0.01
+
+field(x: float, z: float, ctx: ptr) -> float { return 14.0 }
+
+// A cliff: the ground falls 30 m past z = -100.
+cliff(x: float, z: float, ctx: ptr) -> float {
+    if z < 0.0 - 100.0 { return 14.0 - 30.0 }
+    return 14.0
+}
+
+// Just over the field, coming down at `sink` m/s at 30 m/s.
+coming_down(sink: float) -> *Flight {
+    f = model.flight()
+    model.airborne(f, 0.0, 14.0 + model.GEAR_H + 0.05, 0.0 - 300.0, 0.0, 30.0)
+    f.pitch = asin((0.0 - sink) / 30.0)
+    f.throttle = 0.3
+    return f
+}
+
+hold(f: *Flight, c: Controls, seconds: float, ground: fn(float, float, ptr) -> float) {
+    t = 0.0
+    while t < seconds - 0.000001 {
+        model.step(f, c, DT, ground, null)
+        t = t + DT
+    }
+}
+
+crash(fw: @keep ptr) {
+    spec.describe(fw, "too hard") {
+        f = coming_down(13.5)
+        model.step(f, model.idle(), DT, field, null)
+        spec.it("faster than 12 m/s down crashes") callback {
+            spec.assert_eq(f.mode, model.CRASHED)
+            spec.assert_eq(f.said, model.SAID_CRASHED)
+            spec.assert_near(f.speed, 0.0, 0.0)
+        }
+        spec.it("the controls do nothing while crashed") callback {
+            hold(f, model.controls(1.0, 1.0, 1.0, false), 1.0, field)
+            spec.assert_near(f.throttle, 0.3, 0.000001)
+            spec.assert_eq(f.mode, model.CRASHED)
+        }
+        spec.it("and three seconds after, it is back on the runway") callback {
+            t = 0.0
+            while f.said != model.SAID_RESET && t < 5.0 {
+                model.step(f, model.idle(), DT, field, null)
+                t = t + DT
+            }
+            spec.assert_near(t, 2.0, 0.015)
+            spec.assert_eq(f.mode, model.GROUND)
+            spec.assert_near(f.z, 560.0, 0.0001)
+            spec.assert_near(f.speed, 0.0, 0.0)
+        }
+    }
+}
+
+landing(fw: @keep ptr) {
+    spec.describe(fw, "a landing") {
+        f = coming_down(6.0)
+        model.step(f, model.idle(), DT, field, null)
+        spec.it("slower than 12 m/s down lands") callback {
+            spec.assert_eq(f.mode, model.GROUND)
+            spec.assert_eq(f.said, model.SAID_LANDED)
+            spec.assert_near(f.y, 14.0 + model.GEAR_H, 0.000001)
+            spec.assert_near(f.pitch, 0.0, 0.0)
+        }
+        spec.it("keeps its speed, rolling on") callback { spec.assert_true(f.speed > 29.0) }
+        spec.it("and is still where it landed five seconds later (attempt 9)") callback {
+            hold(f, model.controls(0.0 - 1.0, 0.0, 0.0, true), 5.0, field)
+            spec.assert_eq(f.mode, model.GROUND)
+            spec.assert_true(f.z < 0.0 - 300.0 && f.z > 0.0 - 500.0, "z ${f.z}")
+        }
+        spec.it("and takes off again from the grass") callback {
+            hold(f, model.controls(1.0, 0.0, 0.0, false), 6.0, field)
+            hold(f, model.controls(1.0, 1.0, 0.0, false), 0.5, field)
+            spec.assert_eq(f.mode, model.AIR)
+        }
+    }
+}
+
+level(fw: @keep ptr) {
+    spec.describe(fw, "level contact (attempt 4)") {
+        f = coming_down(0.2)
+        hold(f, model.idle(), 0.5, field)
+        spec.it("becomes GROUND") callback { spec.assert_eq(f.mode, model.GROUND) }
+        spec.it("with nothing said") callback {
+            g = coming_down(0.2)
+            said = model.SAID_NOTHING
+            t = 0.0
+            while t < 0.5 {
+                model.step(g, model.idle(), DT, field, null)
+                if g.said != model.SAID_NOTHING { said = g.said }
+                t = t + DT
+            }
+            spec.assert_eq(said, model.SAID_NOTHING)
+        }
+    }
+}
+
+rolling(fw: @keep ptr) {
+    spec.describe(fw, "rolling is never judged") {
+        spec.it("off a 30 m cliff on the wheels: still GROUND, nothing said") callback {
+            f = model.flight()
+            f.z = 0.0 - 90.0
+            f.y = 14.0 + model.GEAR_H
+            f.speed = 25.0
+            said = model.SAID_NOTHING
+            t = 0.0
+            while t < 2.0 {
+                model.step(f, model.idle(), DT, cliff, null)
+                if f.said != model.SAID_NOTHING { said = f.said }
+                t = t + DT
+            }
+            spec.assert_eq(f.mode, model.GROUND)
+            spec.assert_eq(said, model.SAID_NOTHING)
+        }
+    }
+}
+
+main() {
+    fw = spec.init()
+    println("touchdown (flight.model)")
+    crash(fw)
+    landing(fw)
+    level(fw)
+    rolling(fw)
+    return spec.run_summary(fw)
+}

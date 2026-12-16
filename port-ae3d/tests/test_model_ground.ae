@@ -1,0 +1,146 @@
+// The flight model on the ground (flight.model), alone: no engine, a flat
+// strip as the ground. Throttle and brake on the roll, rolling resistance,
+// nose-wheel steering scaled by speed, lift-off only above 0.95 x V_STALL
+// with the nose pulled up.
+
+import std.spec
+import flight.model
+import flight.model (Flight, Controls)
+
+const DT = 0.01
+
+strip(x: float, z: float, ctx: ptr) -> float { return 6.2 }
+
+// `seconds` of the same controls.
+hold(f: *Flight, c: Controls, seconds: float) {
+    t = 0.0
+    while t < seconds - 0.000001 {
+        model.step(f, c, DT, strip, null)
+        t = t + DT
+    }
+}
+
+rolling(fw: @keep ptr) {
+    spec.describe(fw, "rolling") {
+        spec.it("starts on the threshold, facing down the runway, idle") callback {
+            f = model.flight()
+            spec.assert_eq(f.mode, model.GROUND)
+            spec.assert_near(f.z, 560.0, 0.0001)
+            spec.assert_near(f.y, 6.2 + model.GEAR_H, 0.0001)
+            spec.assert_near(f.throttle, 0.0, 0.0001)
+        }
+        spec.it("the throttle opens at 0.55 a second, to full in 1.8 s") callback {
+            f = model.flight()
+            hold(f, model.controls(1.0, 0.0, 0.0, false), 1.0)
+            spec.assert_near(f.throttle, 0.55, 0.0001)
+            hold(f, model.controls(1.0, 0.0, 0.0, false), 1.0)
+            spec.assert_near(f.throttle, 1.0, 0.0001)
+        }
+        spec.it("and closes at 0.7 a second") callback {
+            f = model.flight()
+            f.throttle = 1.0
+            hold(f, model.controls(0.0 - 1.0, 0.0, 0.0, false), 1.0)
+            spec.assert_near(f.throttle, 0.3, 0.0001)
+        }
+        spec.it("idle, the roll slows by drag and rolling resistance: 1.95 m/s^2 at 10 m/s") callback {
+            f = model.flight()
+            f.speed = 10.0
+            model.step(f, model.idle(), DT, strip, null)
+            spec.assert_near(f.speed, 10.0 - (0.012 * 100.0 + 0.75) * DT, 0.000001)
+        }
+        spec.it("the brake takes 9 m/s^2 more") callback {
+            f = model.flight()
+            f.speed = 10.0
+            model.step(f, model.controls(0.0, 0.0, 0.0, true), DT, strip, null)
+            spec.assert_near(f.speed, 10.0 - (0.012 * 100.0 + 0.75 + 9.0) * DT, 0.000001)
+        }
+        spec.it("and never rolls it backwards") callback {
+            f = model.flight()
+            f.speed = 0.05
+            hold(f, model.controls(0.0, 0.0, 0.0, true), 1.0)
+            spec.assert_near(f.speed, 0.0, 0.0)
+        }
+        spec.it("heading 0 rolls toward -z, on the ground's height") callback {
+            f = model.flight()
+            f.speed = 20.0
+            model.step(f, model.idle(), DT, strip, null)
+            spec.assert_true(f.z < 560.0 - 0.19)
+            spec.assert_near(f.x, 0.0, 0.000001)
+            spec.assert_near(f.y, 6.2 + model.GEAR_H, 0.000001)
+        }
+    }
+}
+
+steering(fw: @keep ptr) {
+    spec.describe(fw, "the nose wheel") {
+        spec.it("a left steer turns the heading down, 0.5 rad/s at speed") callback {
+            f = model.flight()
+            f.speed = 20.0
+            model.step(f, model.controls(0.0, 0.0, 1.0, false), 0.1, strip, null)
+            spec.assert_near(f.heading, 0.0 - 0.05, 0.002)
+        }
+        spec.it("half that at 4 m/s") callback {
+            f = model.flight()
+            f.speed = 4.0
+            f.throttle = 0.0
+            model.step(f, model.controls(0.0, 0.0, 0.0 - 1.0, false), 0.1, strip, null)
+            spec.assert_true(f.heading > 0.02 && f.heading < 0.025, "heading ${f.heading}")
+        }
+        spec.it("and not at all standing still") callback {
+            f = model.flight()
+            model.step(f, model.controls(0.0, 0.0, 1.0, false), 0.1, strip, null)
+            spec.assert_near(f.heading, 0.0, 0.0)
+        }
+        spec.it("leans the plane a little into the turn") callback {
+            f = model.flight()
+            f.speed = 20.0
+            hold(f, model.controls(0.0, 0.0, 1.0, false), 2.0)
+            spec.assert_near(f.roll, 0.06, 0.001)
+        }
+    }
+}
+
+lift_off(fw: @keep ptr) {
+    spec.describe(fw, "lift-off") {
+        spec.it("not below 0.95 x V_STALL, nose up or not") callback {
+            f = model.flight()
+            f.speed = 15.1
+            model.step(f, model.controls(0.0, 1.0, 0.0, false), DT, strip, null)
+            spec.assert_eq(f.mode, model.GROUND)
+        }
+        spec.it("not above it without the nose pulled up") callback {
+            f = model.flight()
+            f.speed = 25.0
+            model.step(f, model.idle(), DT, strip, null)
+            spec.assert_eq(f.mode, model.GROUND)
+        }
+        spec.it("above it with the nose up: airborne, the nose at 0.18 rad") callback {
+            f = model.flight()
+            f.speed = 15.4
+            model.step(f, model.controls(0.0, 1.0, 0.0, false), DT, strip, null)
+            spec.assert_eq(f.mode, model.AIR)
+            spec.assert_near(f.pitch, 0.18, 0.000001)
+            spec.assert_eq(f.said, model.SAID_AIRBORNE)
+        }
+        spec.it("full throttle and the nose held up from rest: airborne in 2.2 s, 12 m on") callback {
+            f = model.flight()
+            t = 0.0
+            while f.mode == model.GROUND && t < 60.0 {
+                model.step(f, model.controls(1.0, 1.0, 0.0, false), DT, strip, null)
+                t = t + DT
+            }
+            spec.assert_eq(f.mode, model.AIR)
+            spec.assert_near(t, 2.2, 0.02)
+            spec.assert_near(560.0 - f.z, 11.5, 0.5)
+        }
+    }
+}
+
+main() {
+    fw = spec.init()
+    println("the flight model on the ground (flight.model)")
+    rolling(fw)
+    steering(fw)
+    lift_off(fw)
+    return spec.run_summary(fw)
+}
