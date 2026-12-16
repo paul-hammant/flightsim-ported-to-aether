@@ -1,0 +1,113 @@
+// The flight's controls (flight.controls) over the engine's own, as the game
+// binds them, with no window: an engine made and not run, keys injected,
+// the Controls read back. The seam is ae3d.input: the engine's fly camera's
+// actions on one side, the flight's on the other.
+
+import std.spec
+import ae3d.engine
+import ae3d.input
+import ae3d.platform
+import ae3d.input (Input)
+import flight.controls
+import flight.model
+
+const TICK = 0.016
+
+// The engine's actions as it binds them (not exported: ENGINE_GAPS #3).
+engine_input() -> *Input { return engine.engine_input(engine.engine_new()) }
+
+game_input() -> *Input {
+    i = engine_input()
+    controls.bind(i)
+    return i
+}
+
+press(i: *Input, key: int) {
+    input.inject_key(i, key, true)
+    input.poll_frame(i, TICK)
+}
+
+lift(i: *Input, key: int) {
+    input.inject_key(i, key, false)
+    input.poll_frame(i, TICK)
+}
+
+names(fw: @keep ptr) {
+    spec.describe(fw, "the flight's action names") {
+        theirs = engine_input()
+        ours = input.input_new(null)
+        controls.bind(ours)
+        n = input.action_count(ours)
+        k = 0
+        while k < n {
+            name = input.action_at(ours, k).name
+            spec.it("'${name}' is not one of the engine's") callback {
+                spec.assert_true(input.action_named(theirs, name) == null, "'${name}' is already an engine action")
+            }
+            k = k + 1
+        }
+        spec.it("six actions: throttle, pitch, bank, brake, reset, mute") callback { spec.assert_eq(n, 6) }
+        spec.it("bound over the engine's, every one is new") callback {
+            spec.assert_eq(input.action_count(game_input()), input.action_count(theirs) + n)
+        }
+    }
+}
+
+keys(fw: @keep ptr) {
+    spec.describe(fw, "the keys, read as the model's controls") {
+        i = game_input()
+        press(i, platform.KEY_W)
+        spec.it("W opens the throttle") callback { spec.assert_near(controls.read(i).throttle, 1.0, 0.0001) }
+        lift(i, platform.KEY_W)
+        press(i, platform.KEY_LEFT_CONTROL)
+        spec.it("Ctrl closes it") callback { spec.assert_near(controls.read(i).throttle, 0.0 - 1.0, 0.0001) }
+        lift(i, platform.KEY_LEFT_CONTROL)
+        press(i, platform.KEY_UP)
+        spec.it("Up pulls the nose up") callback { spec.assert_near(controls.read(i).pitch, 1.0, 0.0001) }
+        lift(i, platform.KEY_UP)
+        press(i, platform.KEY_LEFT)
+        spec.it("Left banks left") callback { spec.assert_near(controls.read(i).roll, 1.0, 0.0001) }
+        lift(i, platform.KEY_LEFT)
+        press(i, platform.KEY_D)
+        spec.it("D banks right, all the way (not cancelled by the engine's strafe)") callback { spec.assert_near(controls.read(i).roll, 0.0 - 1.0, 0.0001) }
+        lift(i, platform.KEY_D)
+        press(i, platform.KEY_SPACE)
+        spec.it("Space brakes") callback { spec.assert_true(controls.read(i).brake) }
+        lift(i, platform.KEY_SPACE)
+        spec.it("let go, nothing") callback {
+            c = controls.read(i)
+            spec.assert_near(c.throttle + c.pitch + c.roll, 0.0, 0.0001)
+            spec.assert_false(c.brake)
+        }
+        press(i, platform.KEY_R)
+        spec.it("R resets, once a press") callback { spec.assert_true(controls.reset_pressed(i)) }
+        input.poll_frame(i, TICK)
+        spec.it("not again while held") callback { spec.assert_false(controls.reset_pressed(i)) }
+        lift(i, platform.KEY_R)
+        press(i, platform.KEY_M)
+        spec.it("M mutes") callback { spec.assert_true(controls.mute_pressed(i)) }
+        lift(i, platform.KEY_M)
+    }
+}
+
+pad(fw: @keep ptr) {
+    spec.describe(fw, "a gamepad, on the same actions") {
+        i = game_input()
+        input.inject_button(i, input.PAD_A, true)
+        input.poll_frame(i, TICK)
+        spec.it("A brakes") callback { spec.assert_true(controls.read(i).brake) }
+        input.inject_button(i, input.PAD_A, false)
+        input.inject_button(i, input.PAD_Y, true)
+        input.poll_frame(i, TICK)
+        spec.it("Y resets") callback { spec.assert_true(controls.reset_pressed(i)) }
+    }
+}
+
+main() {
+    fw = spec.init()
+    println("the flight's controls (flight.controls) over the engine's")
+    names(fw)
+    keys(fw)
+    pad(fw)
+    return spec.run_summary(fw)
+}

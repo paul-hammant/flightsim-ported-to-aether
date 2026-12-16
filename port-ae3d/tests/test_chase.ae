@@ -1,0 +1,100 @@
+// The drawn plane and the chase camera (flight.plane), as functions of the
+// flight: the nose on the velocity (attempt 7), the camera 9.5 m behind and
+// 3.1 m up, eased, looking 6 m ahead; the prop's rate and the blur's
+// alpha. No window.
+
+import std.spec
+import ae3d.core
+import flight.model
+import flight.model (Flight)
+import flight.plane
+
+extern sin(x: float) -> float
+extern cos(x: float) -> float
+extern exp(x: float) -> float
+
+flying(heading: float, pitch: float, roll: float) -> *Flight {
+    f = model.flight()
+    model.airborne(f, 100.0, 200.0, 0.0 - 50.0, heading, 30.0)
+    f.pitch = pitch
+    f.roll = roll
+    return f
+}
+
+nose(fw: @keep ptr) {
+    spec.describe(fw, "the drawn nose (attempt 7)") {
+        spec.it("points where the plane goes, turned and pitched") callback {
+            f = flying(0.7, 0.3, 0.0)
+            n = core.quat_apply(plane.attitude(f), core.vec3(0.0, 0.0, 0.0 - 1.0))
+            spec.assert_near(n.x, sin(0.7) * cos(0.3), 0.00001)
+            spec.assert_near(n.y, sin(0.3), 0.00001)
+            spec.assert_near(n.z, 0.0 - cos(0.7) * cos(0.3), 0.00001)
+        }
+        spec.it("whatever the bank") callback {
+            f = flying(0.0 - 2.0, 0.0 - 0.2, 0.8)
+            n = core.quat_apply(plane.attitude(f), core.vec3(0.0, 0.0, 0.0 - 1.0))
+            spec.assert_near(n.x, sin(0.0 - 2.0) * cos(0.2), 0.00001)
+            spec.assert_near(n.z, 0.0 - cos(0.0 - 2.0) * cos(0.2), 0.00001)
+        }
+        spec.it("a left bank puts the left wing down") callback {
+            f = flying(0.0, 0.0, 0.5)
+            left = core.quat_apply(plane.attitude(f), core.vec3(0.0 - 4.0, 0.0, 0.0))
+            spec.assert_true(left.y < 0.0 - 1.5, "left tip at ${left.y}")
+        }
+    }
+}
+
+camera(fw: @keep ptr) {
+    spec.describe(fw, "the chase camera") {
+        spec.it("starts 9.5 m behind on the level and 3.1 m up") callback {
+            f = flying(0.0, 0.4, 0.0)
+            c = plane.behind(f)
+            spec.assert_near(c.x, 100.0, 0.00001)
+            spec.assert_near(c.y, 203.1, 0.00001)
+            spec.assert_near(c.z, 0.0 - 50.0 + 9.5, 0.00001)
+        }
+        spec.it("looks 6 m ahead and 1.2 m up") callback {
+            f = flying(3.14159265 * 0.5, 0.0, 0.0)
+            c = plane.behind(f)
+            spec.assert_near(c.look_x, 106.0, 0.00001)
+            spec.assert_near(c.look_y, 201.2, 0.00001)
+            spec.assert_near(c.look_z, 0.0 - 50.0, 0.00001)
+            spec.assert_near(c.x, 100.0 - 9.5, 0.00001)
+        }
+        spec.it("eases toward behind at 1 - e^(-5 dt)") callback {
+            f = flying(0.0, 0.0, 0.0)
+            c = plane.behind(f)
+            f.x = f.x + 10.0
+            plane.chase(c, f, 0.1)
+            spec.assert_near(c.x, 100.0 + 10.0 * (1.0 - exp(0.0 - 0.5)), 0.00001)
+        }
+    }
+}
+
+prop(fw: @keep ptr) {
+    spec.describe(fw, "the prop") {
+        spec.it("turns at 2 + throttle x 55 + speed x 0.4 rad/s") callback {
+            f = flying(0.0, 0.0, 0.0)
+            f.throttle = 0.5
+            spec.assert_near(plane.prop_rate(f), 2.0 + 27.5 + 12.0, 0.00001)
+        }
+        spec.it("its blur fades in from 6 m/s, to no more than 0.32") callback {
+            f = flying(0.0, 0.0, 0.0)
+            f.speed = 6.0
+            spec.assert_near(plane.blur_alpha(f), 0.0, 0.00001)
+            f.speed = 20.0
+            spec.assert_near(plane.blur_alpha(f), 0.2, 0.00001)
+            f.speed = 60.0
+            spec.assert_near(plane.blur_alpha(f), 0.32, 0.00001)
+        }
+    }
+}
+
+main() {
+    fw = spec.init()
+    println("the drawn plane and the chase camera (flight.plane)")
+    nose(fw)
+    camera(fw)
+    prop(fw)
+    return spec.run_summary(fw)
+}

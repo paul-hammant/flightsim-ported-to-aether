@@ -82,3 +82,34 @@ Build, play, look:
   from rest lifts off after 2.2 s and 11.5 m; level at full throttle the
   speed settles at 34.2 m/s; seven seconds of full nose-up at full throttle
   end in the stall; three seconds of full nose-down gain over 10 m/s.
+
+## Phase 4: the plane and the camera (done)
+
+- `flight.plane`: the original's aeroplane, ~20 primitives in four
+  `shapes.solid` blocks by colour (red fuselage, tips and fin; white wing,
+  tailplane and spinner; dark cowl and gear; the glass canopy), the prop
+  (two blades turning at 2 + throttle x 55 + speed x 0.4 rad/s) and its blur
+  disc (alpha (speed - 6) / 70, to 0.32), every part parented to one root
+  model turned Ry(-heading) Rx(pitch) Rz(roll).
+- The chase camera: 9.5 m behind, 3.1 m up, eased at 1 - e^(-5 dt), looking
+  6 m ahead and 1.2 m up; pure functions of the flight.
+- `flight.controls`: throttle (W/S, Shift/Ctrl, the right stick), pitch
+  (Up/Down, the left stick, pulled back nose up), bank (Left/Right, A/D, the
+  left stick), brake (Space, pad A), reset (R, pad Y), mute (M, Back): six
+  actions of the flight's own names, none of the engine's.
+- `flight.game`: the state and the frame; dt clamped to 0.05 s as the
+  original; R resets; the news printed (the panel comes in phase 5).
+- Debug: `FLIGHT_POS`, `_HEADING`, `_SPEED`, `_THROTTLE`, `_PITCH`, `_ROLL`
+  start in the air; `FLIGHT_HOLD=throttle,pitch,roll` holds the controls
+  (for shots); `FLIGHT_LOG=1` prints the original's debug state each second;
+  `FLIGHT_FLY=1` the engine's fly camera; `FLIGHT_CAM`/`_LOOK` a still one.
+- Shots: shots/p4-runway (on the threshold), p4-takeoff (FLIGHT_HOLD=1,0.3,0
+  for 4 s: airborne at 2.2 s, climbing at 21 m/s), p4-banked (a held left
+  bank at 120 m, 51 degrees), p4-side (the plane close, from the side), -vk
+  and -gl; the renderers agree.
+- tests/test_chase.ae (8): the drawn nose on the velocity at any heading,
+  pitch and bank (attempt 7), the left wing down in a left bank, the camera's
+  offsets and easing, the prop's rate, the blur's alpha.
+  tests/test_controls.ae (21): every name the flight's own, six actions, each
+  key and pad button read as the model's controls, D not cancelled by the
+  engine's strafe, R once a press. All seen failing against broken copies.

@@ -22,3 +22,9 @@ sphere (the canopy), a disc (the prop's blur) and a torus (the ring).
   be swapped for the engine's own when `loader.cone` / `loader.torus` land.
 - **In ae3d:** being added by another agent (`loader.cone`, `loader.torus`,
   a radius pair on `cylinder`, a sphere's slice).
+
+## 3. The engine's own input bindings are not exported
+
+Amberwick's #6, again: `engine.default_input()` is not exported, so
+tests/test_controls.ae makes an engine without running it and reads its input
+to check the flight's action names against the engine's.

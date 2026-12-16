@@ -1,0 +1,52 @@
+// flight.controls: the keys and a gamepad as ae3d.input actions, bound in
+// one place, read as the flight model's Controls.
+//
+//     W / S (or Shift / Ctrl)          throttle up / down
+//     Up / Down                        pitch nose up / down
+//     Left / Right (or A / D)          bank left / right
+//     Space                            wheel brake
+//     R                                reset to the runway (and the rings)
+//     M                                mute / unmute
+//
+// A gamepad, on the same actions: the left stick pitches (pulled back, nose
+// up) and banks, the right stick's up and down is the throttle, A brakes, Y
+// resets, Back mutes.
+//
+// The engine binds its fly camera's actions first (forward, strafe, rise,
+// sprint, look, look_x, look_y); binding is naming, so a name the engine
+// has would pick up its keys too (two of Amberwick's bugs). Every name here
+// is the flight's own; tests/test_controls.ae holds that.
+
+import ae3d.input
+import ae3d.platform
+import ae3d.input (Input)
+import flight.model
+import flight.model (Controls)
+
+exports (bind, read, reset_pressed, mute_pressed)
+
+bind(keys: *Input) {
+    input.bind_axis(keys, "throttle", platform.KEY_W, platform.KEY_S)
+    input.bind_axis(keys, "throttle", platform.KEY_LEFT_SHIFT, platform.KEY_LEFT_CONTROL)
+    input.bind_pad_axis(keys, "throttle", input.PAD_RIGHT_Y, 0.0 - 1.0)
+    input.bind_axis(keys, "pitch", platform.KEY_UP, platform.KEY_DOWN)
+    input.bind_pad_axis(keys, "pitch", input.PAD_LEFT_Y, 1.0)
+    input.bind_axis(keys, "bank", platform.KEY_LEFT, platform.KEY_RIGHT)
+    input.bind_axis(keys, "bank", platform.KEY_A, platform.KEY_D)
+    input.bind_pad_axis(keys, "bank", input.PAD_LEFT_X, 0.0 - 1.0)
+    input.bind_key(keys, "brake", platform.KEY_SPACE)
+    input.bind_button(keys, "brake", input.PAD_A)
+    input.bind_key(keys, "reset", platform.KEY_R)
+    input.bind_button(keys, "reset", input.PAD_Y)
+    input.bind_key(keys, "mute", platform.KEY_M)
+    input.bind_button(keys, "mute", input.PAD_BACK)
+}
+
+// The controls this frame.
+read(keys: *Input) -> Controls {
+    return model.controls(input.axis(keys, "throttle"), input.axis(keys, "pitch"), input.axis(keys, "bank"), input.held(keys, "brake"))
+}
+
+reset_pressed(keys: *Input) -> bool { return input.pressed(keys, "reset") }
+
+mute_pressed(keys: *Input) -> bool { return input.pressed(keys, "mute") }

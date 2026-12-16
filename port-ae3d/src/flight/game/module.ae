@@ -1,0 +1,154 @@
+// flight.game: the game's state and its frame. The island, the runway, the
+// sea, the plane and its camera, the flight; what the player (or a demo,
+// or a debug hold) asks of it each frame; the news it gives back.
+
+import ae3d.core
+import ae3d.core (Vec3)
+import ae3d.engine
+import ae3d.input
+import ae3d.water
+import ae3d.sky
+import flight.model
+import flight.model (Flight, Controls)
+import flight.island
+import flight.island (Island)
+import flight.runway
+import flight.plane
+import flight.plane (Plane, Chase)
+import flight.controls
+import flight.debug
+
+struct Game {
+    island: ptr       // *Island
+    flight: ptr       // *Flight
+    plane: ptr        // *Plane
+    chase: ptr        // *Chase
+    sea: ptr          // *Simulation
+    hour: float
+    time: float       // seconds flown
+    log_clock: float
+    fly: bool         // the engine's fly camera (FLIGHT_FLY)
+    still: bool       // a still camera (FLIGHT_CAM)
+    hold: bool        // FLIGHT_HOLD: the controls held, not read
+    held: Controls
+}
+
+game(hour: float) -> *Game {
+    g = heap.new(Game)
+    g.hour = hour
+    g.time = 0.0
+    g.log_clock = 0.0
+    return g
+}
+
+sea(g: *Game, e: *Engine) {
+    s = water.simulation_new(40000.0, 0.4)
+    water.simulation_set_wave_scale(s, 300.0)
+    water.simulation_set_color(s, 0.03, 0.17, 0.26)
+    overhead = sky.zenith_color(g.hour)
+    rim = sky.horizon_color(g.hour)
+    water.simulation_set_sky_color(s, (overhead.x + rim.x) * 0.5, (overhead.y + rim.y) * 0.5, (overhead.z + rim.z) * 0.5)
+    water.simulation_set_reflection(s, 0.6)
+    water.simulation_set_shore(s, 6.0, 0.8)
+    water.simulation_set_opacity(s, 0.96)
+    ocean = water.simulation_build(s, water.RESOLUTION)
+    engine.engine_add_model(e, ocean)
+    g.sea = s as ptr
+}
+
+// The flight as the debug variables start it: on the runway, or in the air.
+start_flight(g: *Game) {
+    f = model.flight()
+    if debug.has("FLIGHT_POS") {
+        at = debug.env_vec3("FLIGHT_POS", core.vec3(0.0, 120.0, 400.0))
+        model.airborne(f, at.x, at.y, at.z, debug.degrees("FLIGHT_HEADING", 0.0), core.env_float("FLIGHT_SPEED", 30.0))
+        f.pitch = debug.degrees("FLIGHT_PITCH", 0.0)
+        f.roll = debug.degrees("FLIGHT_ROLL", 0.0)
+    }
+    f.throttle = core.env_float("FLIGHT_THROTTLE", f.throttle)
+    g.flight = f as ptr
+    g.hold = debug.has("FLIGHT_HOLD")
+    held = debug.env_vec3("FLIGHT_HOLD", core.vec3(0.0, 0.0, 0.0))
+    g.held = model.controls(held.x, held.y, held.z, false)
+}
+
+// Everything made, in the engine.
+start(g: *Game, e: *Engine) {
+    isl = island.island(debug.seed())
+    println("propflight: island seed ${isl.seed}")
+    island.draw(isl, e)
+    g.island = isl as ptr
+    runway.runway(e)
+    sea(g, e)
+    g.plane = plane.aeroplane(e) as ptr
+    start_flight(g)
+    f = g.flight as *Flight
+    g.chase = plane.behind(f) as ptr
+    controls.bind(engine.engine_input(e))
+    cam = engine.engine_camera(e)
+    core.camera_set_near(cam, 0.5)
+    core.camera_set_far(cam, 14000.0)
+    core.camera_set_fov(cam, 60.0)
+    g.fly = core.env_int("FLIGHT_FLY", 0) != 0
+    g.still = debug.has("FLIGHT_CAM")
+    if g.fly || g.still {
+        engine.engine_set_camera_input(e, g.fly)
+        core.camera_set_speed(cam, 80.0)
+        core.camera_set_position(cam, debug.env_vec3("FLIGHT_CAM", core.vec3(0.0, 40.0, 620.0)))
+        core.camera_look_at(cam, debug.env_vec3("FLIGHT_LOOK", core.vec3(0.0, 6.0, 560.0)))
+    }
+    plane.pose(g.plane as *Plane, f, 0.0)
+}
+
+// What the controls are this frame: the player's, or the held ones.
+wanted(g: *Game, e: *Engine) -> Controls {
+    if g.hold { return g.held }
+    return controls.read(engine.engine_input(e))
+}
+
+// A frame of the game.
+frame(g: *Game, e: *Engine, delta: float) {
+    dt = delta
+    if dt > 0.05 { dt = 0.05 }
+    g.time = g.time + dt
+    f = g.flight as *Flight
+    keys = engine.engine_input(e)
+    if controls.reset_pressed(keys) { reset(g) }
+    model.step(f, wanted(g, e), dt, runway.ground_fn, g.island)
+    news(g, f)
+    plane.pose(g.plane as *Plane, f, dt)
+    if !g.fly && !g.still {
+        c = g.chase as *Chase
+        plane.chase(c, f, dt)
+        plane.place_camera(c, engine.engine_camera(e))
+    }
+    if g.sea != null { water.simulation_update(g.sea as *Simulation, dt) }
+    log(g, f, dt)
+}
+
+// R: back to the runway.
+reset(g: *Game) {
+    f = g.flight as *Flight
+    model.reset(f)
+    plane.snap(g.chase as *Chase, f)
+}
+
+news(g: *Game, f: *Flight) {
+    if f.said == model.SAID_AIRBORNE { println("propflight: AIRBORNE") }
+    if f.said == model.SAID_LANDED { println("propflight: LANDED") }
+    if f.said == model.SAID_CRASHED { println("propflight: CRASHED") }
+    if f.said == model.SAID_RESET {
+        println("propflight: reset")
+        plane.snap(g.chase as *Chase, f)
+    }
+}
+
+// FLIGHT_LOG=1: the original's __debug.state, once a second.
+log(g: *Game, f: *Flight, dt: float) {
+    if core.env_int("FLIGHT_LOG", 0) == 0 { return }
+    g.log_clock = g.log_clock + dt
+    if g.log_clock < 1.0 { return }
+    g.log_clock = g.log_clock - 1.0
+    isl = g.island as *Island
+    println("state t=${g.time} mode=${model.mode_name(f)} speed=${f.speed} alt=${model.altitude(f)} throttle=${f.throttle} pitch=${f.pitch} roll=${f.roll} heading=${f.heading} vy=${f.vy} pos=${f.x},${f.y},${f.z} terrainAt=${island.terrain(isl, f.x, f.z)}")
+}
