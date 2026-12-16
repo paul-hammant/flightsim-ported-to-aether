@@ -1,0 +1,54 @@
+// flight.debug: the debug starts, from the environment. Every scene can be
+// opened straight from it, with no edit to the code:
+//
+//     FLIGHT_SEED=n              the island and the rings from seed n (default: a new one each run)
+//     FLIGHT_POS=x,y,z           start in the air there (y is the plane's height)
+//     FLIGHT_HEADING=deg         facing (0 down the runway, -z; 90 is +x)
+//     FLIGHT_SPEED=m/s           at that speed
+//     FLIGHT_THROTTLE=0..1       with that throttle
+//     FLIGHT_PITCH=deg FLIGHT_ROLL=deg   in that attitude
+//     FLIGHT_RING=x,y,z          the first ring there
+//     FLIGHT_DEMO=n              fly demo n (flight.demos)
+//     FLIGHT_LOG=1               the original's __debug.state, printed each second
+//     FLIGHT_MUTE=1              start muted
+//     FLIGHT_CAM=x,y,z FLIGHT_LOOK=x,y,z   a still camera there, looking there
+//     FLIGHT_FLY=1               the engine's fly camera instead of the chase camera
+//     FLIGHT_HOUR=h              the (fixed) hour of the day
+//     FLIGHT_TEXELS=n            the ground's picture n x n (2048)
+
+import std.os
+import std.string
+import ae3d.core
+import ae3d.core (Vec3)
+
+extern time(t: ptr) -> long
+
+// "x,y,z" from the environment, or the default.
+env_vec3(name: string, fallback: Vec3) -> Vec3 {
+    text = os.getenv(name)
+    if text == null { return fallback }
+    parts = string.split(text, ",")
+    if string.array_size(parts) != 3 {
+        string.array_free(parts)
+        return fallback
+    }
+    x, ex = string.to_float(string.array_get(parts, 0))
+    y, ey = string.to_float(string.array_get(parts, 1))
+    z, ez = string.to_float(string.array_get(parts, 2))
+    string.array_free(parts)
+    if ex != "" || ey != "" || ez != "" { return fallback }
+    return core.vec3(x, y, z)
+}
+
+has(name: string) -> bool { return os.getenv(name) != null }
+
+// The seed: FLIGHT_SEED, or the clock's (a new island each run, as the
+// original's random seed per page load).
+seed() -> int {
+    if has("FLIGHT_SEED") { return core.env_int("FLIGHT_SEED", 1) }
+    return (time(null) % 1000000) as int
+}
+
+degrees(name: string, fallback: float) -> float {
+    return core.env_float(name, fallback) * 3.14159265358979 / 180.0
+}

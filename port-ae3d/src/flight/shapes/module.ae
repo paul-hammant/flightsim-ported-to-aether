@@ -1,0 +1,292 @@
+// flight.shapes: the shapes the pinned engine's loader does not have (a cone,
+// a tapered cylinder, a half sphere, a disc, a torus), and boxes, pushed into
+// one mesh with `core.mesh_push_vertex` / `mesh_push_triangle`, in ONE place
+// so they can be swapped for the engine's own when ae3d grows them
+// (ENGINE_GAPS #2).
+//
+// A solid is one model of one colour, its parts laid in a trailing block,
+// each placed and turned in the model's frame (turns in radians about x,
+// then y, then z, as three.js's default order):
+//
+//     wing = shapes.solid(e, "Wing", 0xf2f2ee, 0.5) {
+//         box(0.0, 0.3, -0.25, 8.0, 0.14, 1.5)                    // middle, size
+//         frustum(0.0, 0.0, 0.0, 0.28, 0.5, 3.6, 14, 1.5708, 0.0, 0.0)  // r top, r bottom, height, sides, turn
+//         cone(0.0, 0.0, -2.25, 0.16, 0.38, 10, -1.5708, 0.0, 0.0)
+//         dome(0.0, 0.42, -0.55, 0.42, 0.9, 0.72, 1.35, 12)       // radius, stretch x y z, sides
+//         disc(0.0, 0.0, -2.14, 1.0, 24)                          // facing -z and +z
+//     }
+//     hoop = shapes.solid(e, "Ring", 0xffb300, 0.4) { torus(16.0, 1.4, 12, 40) }
+//
+// `shapes.mesh(...) { ... }` gives the bare mesh instead (for instancing).
+// Colours are sRGB hex, as the original's, made linear for the renderer.
+
+import std.list
+import ae3d.core
+import ae3d.core (Vec3, Quat)
+import ae3d.engine
+
+extern pow(x: float, y: float) -> float
+extern sqrt(x: float) -> float
+
+const PI = 3.14159265358979
+
+struct Shapes {
+    mesh: ptr
+}
+
+shapes_new() -> ptr {
+    s = heap.new(Shapes)
+    s.mesh = core.mesh_create()
+    return s as ptr
+}
+
+shapes_free(p: ptr) { heap.free(p as *Shapes) }
+
+turn(rx: float, ry: float, rz: float) -> Quat {
+    qx = core.quat_rotate(rx, core.vec3(1.0, 0.0, 0.0))
+    qy = core.quat_rotate(ry, core.vec3(0.0, 1.0, 0.0))
+    qz = core.quat_rotate(rz, core.vec3(0.0, 0.0, 1.0))
+    return core.quat_mul(qx, core.quat_mul(qy, qz))
+}
+
+// One vertex placed: `p` and `n` in the part's frame, moved by `at` and `q`.
+put(mesh: ptr, at: Vec3, q: Quat, p: Vec3, n: Vec3, u: float, v: float) -> int {
+    return core.mesh_push_vertex(mesh, core.v3_add(at, core.quat_apply(q, p)), u, v, core.quat_apply(q, n))
+}
+
+quad(mesh: ptr, at: Vec3, q: Quat, a: Vec3, b: Vec3, c: Vec3, d: Vec3, n: Vec3) {
+    i = put(mesh, at, q, a, n, 0.0, 0.0)
+    _b = put(mesh, at, q, b, n, 1.0, 0.0)
+    _c = put(mesh, at, q, c, n, 1.0, 1.0)
+    _d = put(mesh, at, q, d, n, 0.0, 1.0)
+    core.mesh_push_triangle(mesh, i, i + 1, i + 2)
+    core.mesh_push_triangle(mesh, i, i + 2, i + 3)
+}
+
+push_box(mesh: ptr, at: Vec3, q: Quat, w: float, h: float, d: float) {
+    x = w * 0.5
+    y = h * 0.5
+    z = d * 0.5
+    quad(mesh, at, q, core.vec3(0.0 - x, 0.0 - y, z), core.vec3(x, 0.0 - y, z), core.vec3(x, y, z), core.vec3(0.0 - x, y, z), core.vec3(0.0, 0.0, 1.0))
+    quad(mesh, at, q, core.vec3(x, 0.0 - y, 0.0 - z), core.vec3(0.0 - x, 0.0 - y, 0.0 - z), core.vec3(0.0 - x, y, 0.0 - z), core.vec3(x, y, 0.0 - z), core.vec3(0.0, 0.0, 0.0 - 1.0))
+    quad(mesh, at, q, core.vec3(x, 0.0 - y, z), core.vec3(x, 0.0 - y, 0.0 - z), core.vec3(x, y, 0.0 - z), core.vec3(x, y, z), core.vec3(1.0, 0.0, 0.0))
+    quad(mesh, at, q, core.vec3(0.0 - x, 0.0 - y, 0.0 - z), core.vec3(0.0 - x, 0.0 - y, z), core.vec3(0.0 - x, y, z), core.vec3(0.0 - x, y, 0.0 - z), core.vec3(0.0 - 1.0, 0.0, 0.0))
+    quad(mesh, at, q, core.vec3(0.0 - x, y, z), core.vec3(x, y, z), core.vec3(x, y, 0.0 - z), core.vec3(0.0 - x, y, 0.0 - z), core.vec3(0.0, 1.0, 0.0))
+    quad(mesh, at, q, core.vec3(0.0 - x, 0.0 - y, 0.0 - z), core.vec3(x, 0.0 - y, 0.0 - z), core.vec3(x, 0.0 - y, z), core.vec3(0.0 - x, 0.0 - y, z), core.vec3(0.0, 0.0 - 1.0, 0.0))
+}
+
+// A flat disc of radius r at local y, facing +y (up) or -y.
+push_cap(mesh: ptr, at: Vec3, q: Quat, r: float, y: float, sides: int, up: bool) {
+    ny = 1.0
+    if !up { ny = 0.0 - 1.0 }
+    n = core.vec3(0.0, ny, 0.0)
+    centre = put(mesh, at, q, core.vec3(0.0, y, 0.0), n, 0.5, 0.5)
+    k = 0
+    while k <= sides {
+        a = 2.0 * PI * (k as float) / (sides as float)
+        _v = put(mesh, at, q, core.vec3(r * core.sin_of(a), y, r * core.cos_of(a)), n, 0.5 + 0.5 * core.sin_of(a), 0.5 + 0.5 * core.cos_of(a))
+        k = k + 1
+    }
+    k = 0
+    while k < sides {
+        if up {
+            core.mesh_push_triangle(mesh, centre, centre + 1 + k, centre + 2 + k)
+        } else {
+            core.mesh_push_triangle(mesh, centre, centre + 2 + k, centre + 1 + k)
+        }
+        k = k + 1
+    }
+}
+
+// A cylinder along local y, r_top at +h/2 and r_bottom at -h/2, smooth
+// sides and flat ends (three.js's CylinderGeometry).
+push_frustum(mesh: ptr, at: Vec3, q: Quat, r_top: float, r_bottom: float, h: float, sides: int) {
+    y = h * 0.5
+    // the side's normal leans by the taper
+    lean = (r_bottom - r_top) / h
+    base = core.mesh_vertex_count(mesh)
+    k = 0
+    while k <= sides {
+        a = 2.0 * PI * (k as float) / (sides as float)
+        sx = core.sin_of(a)
+        cz = core.cos_of(a)
+        n = core.v3_normalize(core.vec3(sx, lean, cz))
+        u = (k as float) / (sides as float)
+        _t = put(mesh, at, q, core.vec3(r_top * sx, y, r_top * cz), n, u, 1.0)
+        _b = put(mesh, at, q, core.vec3(r_bottom * sx, 0.0 - y, r_bottom * cz), n, u, 0.0)
+        k = k + 1
+    }
+    k = 0
+    while k < sides {
+        t0 = base + k * 2
+        core.mesh_push_triangle(mesh, t0, t0 + 1, t0 + 3)
+        core.mesh_push_triangle(mesh, t0, t0 + 3, t0 + 2)
+        k = k + 1
+    }
+    if r_top > 0.0 { push_cap(mesh, at, q, r_top, y, sides, true) }
+    if r_bottom > 0.0 { push_cap(mesh, at, q, r_bottom, 0.0 - y, sides, false) }
+}
+
+// A cone along local y, its point at +h/2, flat-shaded faces (the
+// original's crowns are flatShading) and a base.
+push_cone(mesh: ptr, at: Vec3, q: Quat, r: float, h: float, sides: int) {
+    y = h * 0.5
+    k = 0
+    while k < sides {
+        a0 = 2.0 * PI * (k as float) / (sides as float)
+        a1 = 2.0 * PI * ((k + 1) as float) / (sides as float)
+        am = (a0 + a1) * 0.5
+        n = core.v3_normalize(core.vec3(core.sin_of(am), r / h, core.cos_of(am)))
+        i = put(mesh, at, q, core.vec3(0.0, y, 0.0), n, 0.5, 1.0)
+        _a = put(mesh, at, q, core.vec3(r * core.sin_of(a0), 0.0 - y, r * core.cos_of(a0)), n, 0.0, 0.0)
+        _b = put(mesh, at, q, core.vec3(r * core.sin_of(a1), 0.0 - y, r * core.cos_of(a1)), n, 1.0, 0.0)
+        core.mesh_push_triangle(mesh, i, i + 1, i + 2)
+        k = k + 1
+    }
+    push_cap(mesh, at, q, r, 0.0 - y, sides, false)
+}
+
+// The top half of a sphere of radius r, stretched by (sx, sy, sz).
+push_dome(mesh: ptr, at: Vec3, r: float, sx: float, sy: float, sz: float, sides: int) {
+    q = core.quat_ident()
+    rings = sides / 2
+    if rings < 2 { rings = 2 }
+    base = core.mesh_vertex_count(mesh)
+    j = 0
+    while j <= rings {
+        phi = (PI * 0.5) * (j as float) / (rings as float)
+        k = 0
+        while k <= sides {
+            a = 2.0 * PI * (k as float) / (sides as float)
+            ux = core.cos_of(phi) * core.sin_of(a)
+            uy = core.sin_of(phi)
+            uz = core.cos_of(phi) * core.cos_of(a)
+            p = core.vec3(ux * r * sx, uy * r * sy, uz * r * sz)
+            n = core.v3_normalize(core.vec3(ux / sx, uy / sy, uz / sz))
+            _v = put(mesh, at, q, p, n, (k as float) / (sides as float), (j as float) / (rings as float))
+            k = k + 1
+        }
+        j = j + 1
+    }
+    j = 0
+    while j < rings {
+        k = 0
+        while k < sides {
+            a = base + j * (sides + 1) + k
+            b = a + sides + 1
+            core.mesh_push_triangle(mesh, a, a + 1, b + 1)
+            core.mesh_push_triangle(mesh, a, b + 1, b)
+            k = k + 1
+        }
+        j = j + 1
+    }
+}
+
+// A torus about local z (its hole along z): radius R to the tube's middle,
+// the tube's radius r (three.js's TorusGeometry).
+push_torus(mesh: ptr, at: Vec3, q: Quat, big: float, r: float, radial: int, tubular: int) {
+    base = core.mesh_vertex_count(mesh)
+    j = 0
+    while j <= radial {
+        v = 2.0 * PI * (j as float) / (radial as float)
+        i = 0
+        while i <= tubular {
+            u = 2.0 * PI * (i as float) / (tubular as float)
+            cx = big * core.cos_of(u)
+            cy = big * core.sin_of(u)
+            p = core.vec3((big + r * core.cos_of(v)) * core.cos_of(u), (big + r * core.cos_of(v)) * core.sin_of(u), r * core.sin_of(v))
+            n = core.v3_normalize(core.vec3(p.x - cx, p.y - cy, p.z))
+            _p = put(mesh, at, q, p, n, (i as float) / (tubular as float), (j as float) / (radial as float))
+            i = i + 1
+        }
+        j = j + 1
+    }
+    j = 1
+    while j <= radial {
+        i = 1
+        while i <= tubular {
+            a = base + (tubular + 1) * j + i - 1
+            b = base + (tubular + 1) * (j - 1) + i - 1
+            c = base + (tubular + 1) * (j - 1) + i
+            d = base + (tubular + 1) * j + i
+            core.mesh_push_triangle(mesh, a, b, d)
+            core.mesh_push_triangle(mesh, b, c, d)
+            i = i + 1
+        }
+        j = j + 1
+    }
+}
+
+// ── In the block ───────────────────────────────────────────────────────
+
+box(_ctx: ptr, x: float, y: float, z: float, w: float, h: float, d: float) {
+    push_box((_ctx as *Shapes).mesh, core.vec3(x, y, z), core.quat_ident(), w, h, d)
+}
+
+box_turned(_ctx: ptr, x: float, y: float, z: float, w: float, h: float, d: float, rx: float, ry: float, rz: float) {
+    push_box((_ctx as *Shapes).mesh, core.vec3(x, y, z), turn(rx, ry, rz), w, h, d)
+}
+
+frustum(_ctx: ptr, x: float, y: float, z: float, r_top: float, r_bottom: float, h: float, sides: int, rx: float, ry: float, rz: float) {
+    push_frustum((_ctx as *Shapes).mesh, core.vec3(x, y, z), turn(rx, ry, rz), r_top, r_bottom, h, sides)
+}
+
+cone(_ctx: ptr, x: float, y: float, z: float, r: float, h: float, sides: int, rx: float, ry: float, rz: float) {
+    push_cone((_ctx as *Shapes).mesh, core.vec3(x, y, z), turn(rx, ry, rz), r, h, sides)
+}
+
+dome(_ctx: ptr, x: float, y: float, z: float, r: float, sx: float, sy: float, sz: float, sides: int) {
+    push_dome((_ctx as *Shapes).mesh, core.vec3(x, y, z), r, sx, sy, sz, sides)
+}
+
+// A disc facing along z, both ways (the original's DoubleSide blur).
+disc(_ctx: ptr, x: float, y: float, z: float, r: float, sides: int) {
+    mesh = (_ctx as *Shapes).mesh
+    at = core.vec3(x, y, z)
+    push_cap(mesh, at, turn(PI * 0.5, 0.0, 0.0), r, 0.0, sides, true)
+    push_cap(mesh, at, turn(PI * 0.5, 0.0, 0.0), r, 0.0, sides, false)
+}
+
+torus(_ctx: ptr, big: float, r: float, radial: int, tubular: int) {
+    push_torus((_ctx as *Shapes).mesh, core.vec3(0.0, 0.0, 0.0), core.quat_ident(), big, r, radial, tubular)
+}
+
+// ── Building it ────────────────────────────────────────────────────────
+
+// An sRGB hex colour's channel as linear light.
+channel(hex: int, shift: int) -> float {
+    v = ((hex >> shift) & 255) as float / 255.0
+    return pow(v, 2.2)
+}
+
+// The shapes the block laid, as one mesh (for a model of one's own, or
+// instancing).
+builder mesh() with shapes_new -> ptr {
+    if _builder == null { return core.mesh_create() }
+    s = _builder as *Shapes
+    m = s.mesh
+    shapes_free(_builder)
+    return m
+}
+
+// The shapes the block laid as one model of one colour, `roughness` its
+// surface, added to the engine (unless `e` is null).
+builder solid(e: *Engine, name: string, hex: int, roughness: float) with shapes_new -> *Model {
+    m = core.model_new()
+    if _builder != null {
+        s = _builder as *Shapes
+        core.model_set_mesh(m, s.mesh)
+        shapes_free(_builder)
+    }
+    core.model_set_name(m, name)
+    paint(m, hex, roughness)
+    core.model_update_matrix(m)
+    core.model_recalculate_bounds(m)
+    if e != null { engine.engine_add_model(e, m) }
+    return m
+}
+
+paint(m: *Model, hex: int, roughness: float) {
+    core.model_matte(m, channel(hex, 16), channel(hex, 8), channel(hex, 0))
+    core.model_set_pbr(m, 0.0, roughness)
+}

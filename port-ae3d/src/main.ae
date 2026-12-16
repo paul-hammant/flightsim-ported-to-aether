@@ -4,22 +4,49 @@
 
 import ae3d.core
 import ae3d.engine
+import ae3d.physics
 import ae3d.water
 import ae3d.sky
-
-const HOUR = 15.0
+import ae3d.skypalette
+import flight.island
+import flight.island (Island)
+import flight.runway
+import flight.debug
 
 var g_sea: ptr = null
+var g_island: ptr = null
+var g_hour = 15.0
+var g_palette: ptr = null
+
+// The afternoon's look over the engine's own sky at that hour: the sky
+// pulled toward the original's clear blue, the fog its pale horizon blue
+// (matched to the sky drawn at the horizon) from 600 to 3,600 m, a little more colour in the grade.
+afternoon(hour: float) -> *Palette {
+    return skypalette.palette() {
+        key(hour) {
+            tint(core.env_float("FLIGHT_TINT_R", 0.45), core.env_float("FLIGHT_TINT_G", 0.65), core.env_float("FLIGHT_TINT_B", 0.95), core.env_float("FLIGHT_TINT", 0.45))
+            fog(core.env_float("FLIGHT_FOG_R", 0.50), core.env_float("FLIGHT_FOG_G", 0.56), core.env_float("FLIGHT_FOG_B", 0.70))
+            fog_range(600.0, core.env_float("FLIGHT_FOG_END", 3600.0))
+            look(1.0, 1.0, 1.0, 1.08, 1.02)
+        }
+    }
+}
 
 start(state: ptr, go: *GameObject) {
     e = engine.of(go)
-    sea = water.simulation_new(24000.0, 0.4)
+    isl = island.island(debug.seed())
+    println("propflight: island seed ${isl.seed}")
+    island.draw(isl, e)
+    runway.runway(e)
+    g_island = isl as ptr
+    sea = water.simulation_new(40000.0, 0.4)
     water.simulation_set_wave_scale(sea, 300.0)
     water.simulation_set_color(sea, 0.03, 0.17, 0.26)
-    overhead = sky.zenith_color(HOUR)
-    rim = sky.horizon_color(HOUR)
+    overhead = sky.zenith_color(g_hour)
+    rim = sky.horizon_color(g_hour)
     water.simulation_set_sky_color(sea, (overhead.x + rim.x) * 0.5, (overhead.y + rim.y) * 0.5, (overhead.z + rim.z) * 0.5)
     water.simulation_set_reflection(sea, 0.6)
+    water.simulation_set_shore(sea, 6.0, 0.8)
     water.simulation_set_opacity(sea, 0.96)
     ocean = water.simulation_build(sea, water.RESOLUTION)
     engine.engine_add_model(e, ocean)
@@ -28,21 +55,26 @@ start(state: ptr, go: *GameObject) {
     core.camera_set_near(cam, 0.5)
     core.camera_set_far(cam, 14000.0)
     core.camera_set_speed(cam, 80.0)
-    core.camera_set_position(cam, core.vec3(0.0, 60.0, 800.0))
-    core.camera_look_at(cam, core.vec3(0.0, 40.0, 0.0))
+    core.camera_set_position(cam, debug.env_vec3("FLIGHT_CAM", core.vec3(0.0, 9.0, 680.0)))
+    core.camera_look_at(cam, debug.env_vec3("FLIGHT_LOOK", core.vec3(0.0, 6.0, 0.0)))
 }
 
 update(state: ptr, go: *GameObject, delta: float) {
+    e = engine.of(go)
+    if g_palette != null { skypalette.palette_apply(g_palette as *Palette, e, g_hour) }
     if g_sea != null { water.simulation_update(g_sea as *Simulation, delta) }
 }
 
 main() {
+    g_hour = core.env_float("FLIGHT_HOUR", 15.0)
     e = engine.engine_new()
     engine.engine_set_size(e, 1280, 720)
     engine.engine_set_title(e, "Prop Flight")
-    engine.engine_set_time_of_day(e, HOUR)
-    engine.engine_set_fog(e, core.fog_distance(600.0, 3600.0, core.vec3(0.81, 0.89, 0.94), 1.0))
+    physics.attach(e)
+    engine.engine_set_time_of_day(e, g_hour)
+    g_palette = afternoon(g_hour) as ptr
     engine.engine_set_clouds(e, 0.35, 1.0)
+    engine.engine_set_shadow_distance(e, 400.0)
     holder = engine.object(e, "Flight", null)
     engine.script(holder, "flight", null, start, update)
     engine.engine_run(e)

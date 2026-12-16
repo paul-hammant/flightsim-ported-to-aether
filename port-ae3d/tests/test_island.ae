@@ -1,0 +1,146 @@
+// The island's ground (flight.island) and the runway's slab (flight.runway),
+// held to the original's rules: the plateau flat at RUNWAY_Y over the
+// runway's corridor, the slab's top 0.2 m over it, the sea past 2,500 m,
+// inland lowlands above the beach band (attempt 8), and the drawn grid
+// giving the function's heights at its points. No window.
+
+import std.spec
+import flight.island
+import flight.runway
+
+extern sqrt(x: float) -> float
+
+plateau(fw: @keep ptr) {
+    spec.describe(fw, "the runway's plateau") {
+        isl = island.island(42)
+        spec.it("is flat at RUNWAY_Y over the corridor") callback {
+            worst = 0.0
+            x = 0.0 - 28.0
+            while x <= 28.0 {
+                z = 0.0 - 60.0
+                while z <= 680.0 {
+                    d = island.terrain(isl, x, z) - island.RUNWAY_Y
+                    if d < 0.0 { d = 0.0 - d }
+                    if d > worst { worst = d }
+                    z = z + 20.0
+                }
+                x = x + 4.0
+            }
+            spec.assert_near(worst, 0.0, 0.0001)
+        }
+        spec.it("and the drawn ground is too, under the slab") callback {
+            spec.assert_near(island.height(isl, 3.3, 101.7), island.RUNWAY_Y, 0.0001)
+            spec.assert_near(island.height(isl, 0.0 - 17.0, 633.0), island.RUNWAY_Y, 0.0001)
+        }
+        spec.it("the slab's top is 0.2 m over it, where the wheels roll") callback {
+            spec.assert_near(runway.ground(isl, 0.0, 560.0), island.RUNWAY_Y + 0.2, 0.0001)
+            spec.assert_near(runway.ground(isl, 17.9, 1.0), island.RUNWAY_Y + 0.2, 0.0001)
+        }
+        spec.it("and off the slab the wheels are on the grass") callback {
+            spec.assert_near(runway.ground(isl, 22.0, 300.0), island.RUNWAY_Y, 0.0001)
+            spec.assert_false(runway.on_strip(0.0, 0.0 - 1.0))
+            spec.assert_false(runway.on_strip(18.5, 300.0))
+        }
+    }
+}
+
+coast(fw: @keep ptr) {
+    spec.describe(fw, "the coast") {
+        isl = island.island(42)
+        spec.it("the island is under the sea past 2,500 m") callback {
+            highest = 0.0 - 100.0
+            k = 0
+            while k < 360 {
+                a = (k as float) * 3.14159265 / 180.0
+                h = island.terrain(isl, 2550.0 * island_sin(a), 2550.0 * island_cos(a))
+                if h > highest { highest = h }
+                k = k + 1
+            }
+            spec.assert_near(highest, 0.0 - 16.0, 0.0001)
+        }
+        spec.it("inland lowlands stay above the beach band (attempt 8)") callback {
+            lowest = 100.0
+            x = 0.0 - 1100.0
+            while x <= 1100.0 {
+                z = 0.0 - 1100.0
+                while z <= 1100.0 {
+                    h = island.terrain(isl, x, z)
+                    if h < lowest { lowest = h }
+                    z = z + 25.0
+                }
+                x = x + 25.0
+            }
+            spec.assert_true(lowest >= 2.4, "lowest inland height ${lowest} is in the beach band")
+        }
+        spec.it("there are hills: something inland stands over 12 m") callback {
+            highest = 0.0
+            x = 0.0 - 1500.0
+            while x <= 1500.0 {
+                z = 0.0 - 1500.0
+                while z <= 1500.0 {
+                    h = island.terrain(isl, x, z)
+                    if h > highest { highest = h }
+                    z = z + 25.0
+                }
+                x = x + 25.0
+            }
+            spec.assert_true(highest > 12.0 && highest < 60.0, "highest ${highest}")
+        }
+    }
+}
+
+grid(fw: @keep ptr) {
+    spec.describe(fw, "the drawn grid") {
+        isl = island.island(7)
+        spec.it("gives the function's height at its points") callback {
+            x = 0.0 - 2600.0 + 8.125 * 211.0
+            z = 0.0 - 2600.0 + 8.125 * 377.0
+            spec.assert_near(island.height(isl, x, z), island.terrain(isl, x, z), 0.000001)
+        }
+        spec.it("and between them stays between its corners") callback {
+            x = 0.0 - 2600.0 + 8.125 * 211.4
+            z = 0.0 - 2600.0 + 8.125 * 377.3
+            a = island.grid_at(isl, 211, 377)
+            b = island.grid_at(isl, 212, 377)
+            c = island.grid_at(isl, 211, 378)
+            d = island.grid_at(isl, 212, 378)
+            lo = a
+            hi = a
+            if b < lo { lo = b }
+            if c < lo { lo = c }
+            if d < lo { lo = d }
+            if b > hi { hi = b }
+            if c > hi { hi = c }
+            if d > hi { hi = d }
+            h = island.height(isl, x, z)
+            spec.assert_true(h >= lo - 0.000001 && h <= hi + 0.000001)
+        }
+        spec.it("halfway along a grid line, halfway between its points") callback {
+            x = 0.0 - 2600.0 + 8.125 * 211.5
+            z = 0.0 - 2600.0 + 8.125 * 377.0
+            spec.assert_near(island.height(isl, x, z), (island.grid_at(isl, 211, 377) + island.grid_at(isl, 212, 377)) * 0.5, 0.000001)
+        }
+        spec.it("one seed is one island") callback {
+            again = island.island(7)
+            spec.assert_near(island.terrain(again, 900.0, 0.0 - 400.0), island.terrain(isl, 900.0, 0.0 - 400.0), 0.0)
+        }
+        spec.it("another seed another") callback {
+            other = island.island(8)
+            spec.assert_true(island.terrain(other, 900.0, 0.0 - 400.0) != island.terrain(isl, 900.0, 0.0 - 400.0))
+        }
+    }
+}
+
+extern sin(x: float) -> float
+extern cos(x: float) -> float
+island_sin(a: float) -> float { return sin(a) }
+island_cos(a: float) -> float { return cos(a) }
+
+main() {
+    fw = spec.init()
+    println("the island (flight.island) and the runway's slab")
+    plateau(fw)
+    coast(fw)
+    grid(fw)
+    return spec.run_summary(fw)
+}

@@ -1,0 +1,252 @@
+// flight.island: the island's ground. One height function (`terrain`) gives
+// the hills, the coast and the runway's plateau; it is sampled once onto a
+// 641 x 641 grid 8.125 m apart (5,200 m across, as the original's 640 x 640
+// quads), and that grid is what is drawn (an ae3d height field), what the
+// wheels roll on and what the rings are placed over (`height`, the grid's
+// own triangles, so what is flown into is what is seen).
+//
+// The shape is the original's: fBm noise to about 50 m of mountains with a
+// +2.4 m inland floor (attempt 8: no sand on inland flats), rolling hills,
+// the edge sinking into the sea between 1,600 and 2,500 m from the middle,
+// and a flat plateau at RUNWAY_Y round the runway's corridor (|x| <= 28,
+// -60 <= z <= 680) graded out over 120 m. The noise is the engine's
+// (ae3d.noise Perlin) scaled to the simplex's range, from FLIGHT_SEED.
+//
+// The colours are painted into one 2048 x 2048 picture laid over the field
+// (vertex colours are Vulkan-only in ae3d): sea floor darkening with depth,
+// sand at the waterline, grass to forest, rock, snow, rock on steep slopes,
+// band edges warped by noise and a brightness jitter, as the original's.
+
+import ae3d.core
+import ae3d.engine
+import ae3d.noise
+import ae3d.physics
+import ae3d.picture
+
+extern calloc(count: int, size: int) -> ptr
+extern free(p: ptr)
+extern sqrt(x: float) -> float
+extern pow(x: float, y: float) -> float
+
+const RUNWAY_Y = 6.0
+const GRID = 641
+const CELL = 8.125
+const HALF = 2600.0
+const TEXELS = 2048
+const GROUND_TEXTURE = "propflight://ground"
+// Perlin's 2D noise runs to about +-0.9 with an rms of 0.25; the original's
+// simplex to +-1 with about 0.35. Scaled so the hills come out as tall.
+const NOISE_SCALE = 1.4
+
+struct Island {
+    seed: int
+    perlin: ptr        // *Perlin
+    heights: ptr       // float[GRID * GRID], row (z) major
+    field: ptr         // *Heightfield, once drawn
+    model: ptr         // *Model
+}
+
+clampf(v: float, a: float, b: float) -> float {
+    if v < a { return a }
+    if v > b { return b }
+    return v
+}
+
+smooth(a: float, b: float, x: float) -> float {
+    t = clampf((x - a) / (b - a), 0.0, 1.0)
+    return t * t * (3.0 - 2.0 * t)
+}
+
+lerp(a: float, b: float, t: float) -> float { return a + (b - a) * t }
+
+n2(isl: *Island, x: float, z: float) -> float {
+    return clampf(noise.noise2(isl.perlin as *Perlin, x, z) * NOISE_SCALE, 0.0 - 1.0, 1.0)
+}
+
+// The noise's height before the runway is cut into it.
+base(isl: *Island, x: float, z: float) -> float {
+    h = 0.0
+    amp = 1.0
+    freq = 1.0 / 950.0
+    sum = 0.0
+    o = 0
+    while o < 4 {
+        h = h + n2(isl, x * freq, z * freq) * amp
+        sum = sum + amp
+        amp = amp * 0.52
+        freq = freq * 2.15
+        o = o + 1
+    }
+    h = h / sum
+    up = h
+    if up < 0.0 { up = 0.0 }
+    m = 2.4 + pow(up, 1.35) * 48.0                                        // mountains, on an inland floor
+    m = m + (n2(isl, x / 300.0 + 41.0, z / 300.0 - 23.0) * 0.5 + 0.5) * 5.5  // rolling hills
+    fall = smooth(1600.0, 2500.0, sqrt(x * x + z * z))                     // the edge sinks into the sea
+    return m * (1.0 - fall) + (0.0 - 16.0) * fall
+}
+
+// The terrain's height: the noise with the runway's plateau flattened in.
+terrain(isl: *Island, x: float, z: float) -> float {
+    h = base(isl, x, z)
+    dx = x
+    if dx < 0.0 { dx = 0.0 - dx }
+    dx = dx - 28.0
+    if dx < 0.0 { dx = 0.0 }
+    dz = 0.0 - 60.0 - z
+    if z - 680.0 > dz { dz = z - 680.0 }
+    if dz < 0.0 { dz = 0.0 }
+    t = 1.0 - smooth(0.0, 120.0, sqrt(dx * dx + dz * dz))
+    return lerp(h, RUNWAY_Y, t)
+}
+
+// The island for `seed`, its grid sampled; nothing drawn yet.
+island(seed: int) -> *Island {
+    isl = heap.new(Island)
+    isl.seed = seed
+    isl.perlin = noise.perlin_new(seed as long) as ptr
+    isl.heights = calloc(GRID * GRID, 8)
+    isl.field = null
+    isl.model = null
+    hs = isl.heights as float[]
+    row = 0
+    while row < GRID {
+        z = (row as float) * CELL - HALF
+        col = 0
+        while col < GRID {
+            hs[row * GRID + col] = terrain(isl, (col as float) * CELL - HALF, z)
+            col = col + 1
+        }
+        row = row + 1
+    }
+    return isl
+}
+
+grid_at(isl: *Island, col: int, row: int) -> float {
+    c = col
+    r = row
+    if c < 0 { c = 0 }
+    if r < 0 { r = 0 }
+    if c > GRID - 1 { c = GRID - 1 }
+    if r > GRID - 1 { r = GRID - 1 }
+    hs = isl.heights as float[]
+    return hs[r * GRID + c]
+}
+
+// The ground's height under (x, z) as drawn: the grid's triangle there,
+// split from (column + 1, row) to (column, row + 1) as the height field
+// splits it. Off the grid, the sea floor at its edge.
+height(isl: *Island, x: float, z: float) -> float {
+    u = clampf((x + HALF) / CELL, 0.0, (GRID - 1) as float)
+    v = clampf((z + HALF) / CELL, 0.0, (GRID - 1) as float)
+    col = u as int
+    row = v as int
+    if col > GRID - 2 { col = GRID - 2 }
+    if row > GRID - 2 { row = GRID - 2 }
+    fx = u - (col as float)
+    fz = v - (row as float)
+    h00 = grid_at(isl, col, row)
+    h10 = grid_at(isl, col + 1, row)
+    h01 = grid_at(isl, col, row + 1)
+    h11 = grid_at(isl, col + 1, row + 1)
+    if fx + fz <= 1.0 { return h00 + (h10 - h00) * fx + (h01 - h00) * fz }
+    return h11 + (h01 - h11) * (1.0 - fx) + (h10 - h11) * (1.0 - fz)
+}
+
+// The ground's height for anyone holding the island as a pointer (the
+// flight model's `ground` and the height field's sampler take this shape).
+height_fn(x: float, z: float, ctx: ptr) -> float { return height(ctx as *Island, x, z) }
+
+// ── The colours ─────────────────────────────────────────────────────────
+
+struct Rgb {
+    r: float
+    g: float
+    b: float
+}
+
+hex(c: int) -> Rgb {
+    return Rgb { r: ((c >> 16) & 255) as float / 255.0, g: ((c >> 8) & 255) as float / 255.0, b: (c & 255) as float / 255.0 }
+}
+
+mixc(a: Rgb, b: Rgb, t: float) -> Rgb {
+    return Rgb { r: lerp(a.r, b.r, t), g: lerp(a.g, b.g, t), b: lerp(a.b, b.b, t) }
+}
+
+// The colour at (x, z) with ground height h and slope (1 - the normal's y).
+colour_at(isl: *Island, x: float, z: float, h: float, slope: float) -> Rgb {
+    v = n2(isl, x * 0.012 + 7.0, z * 0.012 - 3.0) * 0.5 + 0.5
+    hw = h + (v - 0.5) * 2.4                 // band edges warped, not contours
+    c = hex(0xe7d8a3)
+    if hw < 0.0 - 0.15 {
+        c = mixc(hex(0x14404f), hex(0x2c5e6e), smooth(0.0 - 14.0, 0.0 - 0.15, hw))
+    } else if hw < 1.8 {
+        k = 1.0 + (v - 0.5) * 0.05
+        c = Rgb { r: c.r * k, g: c.g * k, b: c.b * k }
+    } else if hw < 13.0 {
+        c = mixc(hex(0x6fae4e), hex(0x39703a), smooth(3.5, 12.0, hw) * (0.55 + 0.45 * v))
+    } else if hw < 24.0 {
+        c = mixc(hex(0x39703a), hex(0x8a8578), smooth(14.0, 23.0, hw))
+    } else {
+        c = mixc(hex(0x8a8578), hex(0xf4f8fc), smooth(24.0, 32.0, hw) * (0.65 + 0.35 * v))
+    }
+    if slope > 0.45 && hw > 2.5 { c = mixc(c, hex(0x8a8578), smooth(0.45, 0.75, slope)) }
+    j = 0.94 + 0.12 * (n2(isl, x * 0.05 - 11.0, z * 0.05 + 5.0) * 0.5 + 0.5)
+    return Rgb { r: c.r * j, g: c.g * j, b: c.b * j }
+}
+
+// 1 - the surface normal's y at (x, z), from the grid's slope.
+slope_at(isl: *Island, x: float, z: float) -> float {
+    gx = (height(isl, x + CELL, z) - height(isl, x - CELL, z)) / (2.0 * CELL)
+    gz = (height(isl, x, z + CELL) - height(isl, x, z - CELL)) / (2.0 * CELL)
+    return 1.0 - 1.0 / sqrt(1.0 + gx * gx + gz * gz)
+}
+
+byte_of(v: float) -> int {
+    i = (v * 255.0 + 0.5) as int
+    if i < 0 { return 0 }
+    if i > 255 { return 255 }
+    return i
+}
+
+paint(isl: *Island, n: int) {
+    pixels = calloc(n * n, 4)
+    out = pixels as byte[]
+    span = (GRID - 1) as float * CELL
+    y = 0
+    while y < n {
+        z = ((y as float) + 0.5) / (n as float) * span - HALF
+        i = 0
+        while i < n {
+            x = ((i as float) + 0.5) / (n as float) * span - HALF
+            c = colour_at(isl, x, z, height(isl, x, z), slope_at(isl, x, z))
+            o = (y * n + i) * 4
+            out[o] = byte_of(c.r)
+            out[o + 1] = byte_of(c.g)
+            out[o + 2] = byte_of(c.b)
+            out[o + 3] = 255
+            i = i + 1
+        }
+        y = y + 1
+    }
+    _r = picture.register_rgba(GROUND_TEXTURE, pixels, n, n)
+    free(pixels)
+}
+
+// The island in the engine: the height field from the grid, drawn and
+// painted. TEXELS can be lowered by FLIGHT_TEXELS for a quick start.
+draw(isl: *Island, e: *Engine) {
+    o = engine.object(e, "Island", null)
+    hf = physics.heightfield(o, GRID, GRID, CELL) {
+        field_heights(isl.heights)
+        field_origin(core.vec3(0.0 - HALF, 0.0, 0.0 - HALF))
+    }
+    if hf == null { return }
+    m = physics.heightfield_draw(hf)
+    paint(isl, core.env_int("FLIGHT_TEXELS", TEXELS))
+    core.model_set_texture(m, GROUND_TEXTURE)
+    core.model_matte(m, 1.0, 1.0, 1.0)
+    core.model_set_pbr(m, 0.0, 1.0)
+    isl.field = hf as ptr
+    isl.model = m as ptr
+}

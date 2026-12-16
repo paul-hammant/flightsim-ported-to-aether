@@ -1,0 +1,121 @@
+// flight.runway: the strip. A 36 x 0.6 x 640 m slab whose top stands 0.2 m
+// over the plateau (attempt 6: coplanar with the grass it z-fought), its
+// asphalt painted speckle by speckle, and the white markings (centreline
+// dashes, the threshold "piano keys", the edge lines) laid in a block just
+// over its top. `ground` is the height the wheels roll on: the slab's top
+// over its footprint, the island's ground elsewhere.
+
+import ae3d.core
+import ae3d.engine
+import ae3d.loader
+import ae3d.picture
+import flight.island
+import flight.island (Island)
+import flight.shapes
+
+extern calloc(count: int, size: int) -> ptr
+extern free(p: ptr)
+
+const HALF_W = 18.0
+const Z0 = 0.0
+const Z1 = 640.0
+const TOP = 6.2          // island.RUNWAY_Y + 0.2
+const ASPHALT = "propflight://asphalt"
+
+// Over the slab's footprint?
+on_strip(x: float, z: float) -> bool {
+    ax = x
+    if ax < 0.0 { ax = 0.0 - ax }
+    return ax <= HALF_W && z >= Z0 && z <= Z1
+}
+
+// The height the wheels roll on at (x, z).
+ground(isl: *Island, x: float, z: float) -> float {
+    t = island.height(isl, x, z)
+    if on_strip(x, z) && t < TOP { return TOP }
+    return t
+}
+
+ground_fn(x: float, z: float, ctx: ptr) -> float { return ground(ctx as *Island, x, z) }
+
+var g_seed = 777
+
+rnd() -> float {
+    g_seed = (g_seed * 1103515245 + 12345) & 2147483647
+    return (g_seed as float) / 2147483648.0
+}
+
+// The asphalt: dark grey speckled lighter, a texel about 14 cm, across the
+// whole slab (the original's 256 px canvas repeated 3 x 54 times).
+paint_asphalt() {
+    w = 256
+    h = 4096
+    pixels = calloc(w * h, 4)
+    out = pixels as byte[]
+    i = 0
+    while i < w * h {
+        out[i * 4] = 61
+        out[i * 4 + 1] = 63
+        out[i * 4 + 2] = 66
+        out[i * 4 + 3] = 255
+        i = i + 1
+    }
+    k = 0
+    while k < 160000 {
+        v = 42 + (rnd() * 46.0) as int
+        x0 = (rnd() * (w as float)) as int
+        y0 = (rnd() * (h as float)) as int
+        sx = 1 + (rnd() * 2.0) as int
+        sy = 1 + (rnd() * 2.0) as int
+        y = y0
+        while y < y0 + sy && y < h {
+            x = x0
+            while x < x0 + sx && x < w {
+                o = (y * w + x) * 4
+                out[o] = v
+                out[o + 1] = v
+                out[o + 2] = v + 2
+                x = x + 1
+            }
+            y = y + 1
+        }
+        k = k + 1
+    }
+    _r = picture.register_rgba(ASPHALT, pixels, w, h)
+    free(pixels)
+}
+
+// The slab and its markings, in the engine.
+runway(e: *Engine) {
+    paint_asphalt()
+    slab = loader.cube(1.0)
+    core.model_set_name(slab, "Runway")
+    core.model_set_scale(slab, 36.0, 0.6, 640.0)
+    core.model_set_position(slab, 0.0, TOP - 0.3, 320.0)
+    core.model_set_texture(slab, ASPHALT)
+    core.model_matte(slab, 1.0, 1.0, 1.0)
+    core.model_set_pbr(slab, 0.0, 0.95)
+    engine.engine_add_model(e, slab)
+    y = TOP + 0.04
+    _marks = shapes.solid(e, "Runway markings", 0xf3f4f0, 0.8) {
+        // the centreline's dashes
+        z = 30.0
+        while z <= 610.0 {
+            box(0.0, y, z, 0.7, 0.06, 14.0)
+            z = z + 46.0
+        }
+        // the thresholds' piano keys, at both ends
+        zend = 16.0
+        while zend <= 624.0 {
+            x = 0.0 - 12.5
+            while x <= 12.6 {
+                box(x, y, zend, 2.6, 0.06, 14.0)
+                x = x + 5.0
+            }
+            zend = zend + 608.0
+        }
+        // the edge lines
+        box(0.0 - 17.2, y, 320.0, 0.6, 0.06, 640.0)
+        box(17.2, y, 320.0, 0.6, 0.06, 640.0)
+    }
+}
