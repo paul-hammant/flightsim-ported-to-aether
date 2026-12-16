@@ -1,0 +1,3 @@
+[submodule "port-ae3d/ext/ae3d"]
+	path = port-ae3d/ext/ae3d
+	url = https://github.com/aether-lang-dev/ae3d.git

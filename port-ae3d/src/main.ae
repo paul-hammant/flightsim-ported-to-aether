@@ -1,0 +1,50 @@
+// Prop Flight on ae3d. A small flight sim over an island made in code.
+//
+//     ./build.sh && AE3D_ROOT=ext/ae3d ./build/propflight
+
+import ae3d.core
+import ae3d.engine
+import ae3d.water
+import ae3d.sky
+
+const HOUR = 15.0
+
+var g_sea: ptr = null
+
+start(state: ptr, go: *GameObject) {
+    e = engine.of(go)
+    sea = water.simulation_new(24000.0, 0.4)
+    water.simulation_set_wave_scale(sea, 300.0)
+    water.simulation_set_color(sea, 0.03, 0.17, 0.26)
+    overhead = sky.zenith_color(HOUR)
+    rim = sky.horizon_color(HOUR)
+    water.simulation_set_sky_color(sea, (overhead.x + rim.x) * 0.5, (overhead.y + rim.y) * 0.5, (overhead.z + rim.z) * 0.5)
+    water.simulation_set_reflection(sea, 0.6)
+    water.simulation_set_opacity(sea, 0.96)
+    ocean = water.simulation_build(sea, water.RESOLUTION)
+    engine.engine_add_model(e, ocean)
+    g_sea = sea as ptr
+    cam = engine.engine_camera(e)
+    core.camera_set_near(cam, 0.5)
+    core.camera_set_far(cam, 14000.0)
+    core.camera_set_speed(cam, 80.0)
+    core.camera_set_position(cam, core.vec3(0.0, 60.0, 800.0))
+    core.camera_look_at(cam, core.vec3(0.0, 40.0, 0.0))
+}
+
+update(state: ptr, go: *GameObject, delta: float) {
+    if g_sea != null { water.simulation_update(g_sea as *Simulation, delta) }
+}
+
+main() {
+    e = engine.engine_new()
+    engine.engine_set_size(e, 1280, 720)
+    engine.engine_set_title(e, "Prop Flight")
+    engine.engine_set_time_of_day(e, HOUR)
+    engine.engine_set_fog(e, core.fog_distance(600.0, 3600.0, core.vec3(0.81, 0.89, 0.94), 1.0))
+    engine.engine_set_clouds(e, 0.35, 1.0)
+    holder = engine.object(e, "Flight", null)
+    engine.script(holder, "flight", null, start, update)
+    engine.engine_run(e)
+    engine.engine_free(e)
+}
