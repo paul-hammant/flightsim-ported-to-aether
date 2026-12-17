@@ -58,13 +58,16 @@ game(hour: float) -> *Game {
 }
 
 sea(g: *Game, e: *Engine) {
-    s = water.simulation_new(40000.0, 0.4)
+    s = water.simulation_new(40000.0, core.env_float("FLIGHT_SEA_SWELL", 0.15))
     water.simulation_set_wave_scale(s, 300.0)
     water.simulation_set_color(s, 0.03, 0.17, 0.26)
     overhead = sky.zenith_color(g.hour)
     rim = sky.horizon_color(g.hour)
     water.simulation_set_sky_color(s, (overhead.x + rim.x) * 0.5, (overhead.y + rim.y) * 0.5, (overhead.z + rim.z) * 0.5)
     water.simulation_set_reflection(s, 0.6)
+    // a calm sea seen from the air: less glitter on the ripples
+    water.simulation_set_normal_strength(s, core.env_float("FLIGHT_SEA_RIPPLE", 0.5))
+    water.simulation_set_foam(s, false, 0.0)
     water.simulation_set_shore(s, 6.0, 0.8)
     water.simulation_set_opacity(s, 0.96)
     ocean = water.simulation_build(s, water.RESOLUTION)

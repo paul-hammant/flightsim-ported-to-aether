@@ -202,3 +202,32 @@ Build, play, look:
 - Frame rate, 1280 x 720, demo 2 over the island: Vulkan 120 fps (the vsync
   cap; GPU shadows 1.8 ms, scene 4.3 ms), OpenGL 137 fps (shadows 2.1 ms,
   scene 3.6 ms), 57 draws.
+- The sea calmed: swell 0.15, ripples' normals at 0.5, no foam (the white
+  crests read as glitter from the air). `FLIGHT_SEA_SWELL`, `_RIPPLE`.
+- Final shots: shots/final-runway, final-landscape (seed 14), final-coast
+  (200 m off the south coast), final-rings (demo 2 through a ring), -vk and
+  -gl; the renderers agree.
+
+## What is and is not there, against the README
+
+- In: taxi, take-off, landing anywhere judged only from the air (< 12 m/s
+  lands and keeps rolling, harder crashes and resets after 3 s), the energy
+  model (attempt 14's numbers), the ring challenge (over land, any
+  direction, +100 / +500 a fifth / 10,000, the pop, the arrow and distance),
+  the synthesized engine and wind with mute and silence on a crash, the HUD,
+  R to reset, the island (fBm, falloff, plateau, colour bands), the sea, the
+  runway with its asphalt and markings, 650 trees, clouds and their shadows,
+  the chase camera, `FLIGHT_LOG` for the old `__debug.state`.
+- Different, on purpose: the engine's own sky (tinted by a palette key), its
+  clouds, sun, cascaded shadows and ocean instead of the original's shader
+  sky, sprites, PCF and normal-mapped plane; the chop as FM (ENGINE_GAPS #4);
+  the controls as axes so a stick (and a demo) can give part; a gamepad bound
+  to the same actions; bloom on the ring.
+- Not in: the sun sprite (the engine's sky draws its own sun); the
+  original's "AudioContext on the first key" (the synth plays from the start,
+  as a desktop program may).
+- Not verified: nobody has flown it with a keyboard (every run here was
+  hidden, driven by demos and FLIGHT_HOLD); no gamepad was connected; the
+  sound was never heard (every run silent, `AE3D_AUDIO=0`); the R key in the
+  running game is not run by any demo (the suites cover reset in the model
+  and the rings, not `game.reset`).
