@@ -1,0 +1,129 @@
+// The HUD's sums (flight.panel): the ring arrow's angle wrapped to +-180
+// degrees relative to the heading, the distance, the km/h figure, the stall
+// warning, the lines, the messages and how long they stay. No window.
+
+import std.spec
+import std.string
+import flight.model
+import flight.model (Flight)
+import flight.panel
+import flight.island
+import flight.rings
+
+flying(heading: float) -> *Flight {
+    f = model.flight()
+    model.airborne(f, 0.0, 100.0, 0.0, heading, 30.0)
+    return f
+}
+
+arrow(fw: @keep ptr) {
+    spec.describe(fw, "the ring's arrow") {
+        spec.it("0 dead ahead") callback { spec.assert_near(panel.ring_bearing(flying(0.0), 0.0, 0.0 - 500.0), 0.0, 0.0001) }
+        spec.it("90 to the right") callback { spec.assert_near(panel.ring_bearing(flying(0.0), 500.0, 0.0), 90.0, 0.0001) }
+        spec.it("-90 to the left") callback { spec.assert_near(panel.ring_bearing(flying(0.0), 0.0 - 500.0, 0.0), 0.0 - 90.0, 0.0001) }
+        spec.it("180 behind") callback {
+            b = panel.ring_bearing(flying(0.0), 0.0, 500.0)
+            if b < 0.0 { b = 0.0 - b }
+            spec.assert_near(b, 180.0, 0.0001)
+        }
+        spec.it("relative to the heading, wrapped") callback {
+            // facing +x (90 degrees), a ring at -z is 90 to the left
+            spec.assert_near(panel.ring_bearing(flying(1.5707963), 0.0, 0.0 - 500.0), 0.0 - 90.0, 0.001)
+            // after three turns to the right, still the same
+            spec.assert_near(panel.ring_bearing(flying(1.5707963 + 6.2831853 * 3.0), 0.0, 0.0 - 500.0), 0.0 - 90.0, 0.001)
+            spec.assert_near(panel.ring_bearing(flying(0.0 - 3.0), 0.0, 0.0 - 500.0), 171.887, 0.01)
+        }
+        spec.it("the distance in metres, in 3D") callback {
+            isl = island.island(42)
+            r = rings.rings(isl, 42)
+            f = flying(0.0)
+            r.x = 300.0
+            r.y = 100.0 + 400.0
+            r.z = 0.0
+            spec.assert_str_eq(panel.ring_distance_text(f, r), "500 m")
+        }
+    }
+}
+
+figures(fw: @keep ptr) {
+    spec.describe(fw, "the figures") {
+        spec.it("km/h from m/s") callback {
+            f = flying(0.0)
+            f.speed = 27.3
+            spec.assert_str_eq(panel.kmh(f), "98")
+        }
+        spec.it("fixed places, as toFixed") callback {
+            spec.assert_str_eq(panel.fixed(1.25, 1), "1.3")
+            spec.assert_str_eq(panel.fixed(119.0, 1), "119.0")
+            spec.assert_str_eq(panel.fixed(0.0 - 3.46, 1), "-3.5")
+            spec.assert_str_eq(panel.fixed(7.04, 2), "7.04")
+            spec.assert_str_eq(panel.fixed(560.4, 0), "560")
+        }
+        spec.it("the stall warning in the air under 16 m/s") callback {
+            f = flying(0.0)
+            f.speed = 15.0
+            spec.assert_true(panel.stall_warning(f))
+            f.speed = 16.0
+            spec.assert_false(panel.stall_warning(f))
+        }
+        spec.it("but not on the ground") callback {
+            f = model.flight()
+            f.speed = 5.0
+            spec.assert_false(panel.stall_warning(f))
+        }
+        spec.it("the lines, as the original's") callback {
+            isl = island.island(42)
+            r = rings.rings(isl, 42)
+            r.score = 300
+            r.rings = 3
+            f = flying(0.0)
+            f.throttle = 0.5
+            t = panel.lines(f, r)
+            spec.assert_true(string.contains(t, "MODE     AIR\n") == 1)
+            spec.assert_true(string.contains(t, "SPEED    108 km/h  (30.0 m/s)") == 1)
+            spec.assert_true(string.contains(t, "ALT      99.0 m") == 1)
+            spec.assert_true(string.contains(t, "THROTTLE 50%") == 1)
+            spec.assert_true(string.contains(t, "SCORE    300 / 10000  (rings 3)") == 1)
+        }
+    }
+}
+
+messages(fw: @keep ptr) {
+    spec.describe(fw, "the messages") {
+        p = panel.hud_panel()
+        f = flying(0.0)
+        f.said = model.SAID_AIRBORNE
+        panel.flight_news(p, f)
+        spec.it("AIRBORNE for 1.6 s") callback {
+            spec.assert_str_eq(panel.showing(p), "AIRBORNE")
+            panel.tick(p, 1.5)
+            spec.assert_str_eq(panel.showing(p), "AIRBORNE")
+            panel.tick(p, 0.2)
+            spec.assert_str_eq(panel.showing(p), "")
+        }
+        spec.it("LANDED tells how to take off again, for 4 s") callback {
+            f.said = model.SAID_LANDED
+            panel.flight_news(p, f)
+            spec.assert_true(string.contains(panel.showing(p), "Throttle up and pull up") == 1)
+            panel.tick(p, 4.1)
+            spec.assert_str_eq(panel.showing(p), "")
+        }
+        spec.it("CRASHED, and the reset clears it") callback {
+            f.said = model.SAID_CRASHED
+            panel.flight_news(p, f)
+            spec.assert_true(string.contains(panel.showing(p), "CRASHED") == 1)
+            f.said = model.SAID_RESET
+            panel.flight_news(p, f)
+            spec.assert_str_eq(panel.showing(p), "")
+        }
+    }
+}
+
+main() {
+    fw = spec.init()
+    println("the HUD's sums (flight.panel)")
+    arrow(fw)
+    figures(fw)
+    messages(fw)
+    return spec.run_summary(fw)
+}

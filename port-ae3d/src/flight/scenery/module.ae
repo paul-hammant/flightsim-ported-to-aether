@@ -1,0 +1,102 @@
+// flight.scenery: the trees, and the sky's clouds' shadows.
+//
+// The trees are the original's: up to 650 low-poly pines (a tapered trunk
+// and a flat-shaded cone), placed by its rules from its own generator (Park
+// and Miller from 12,345, so the forest is the same on every island of a
+// seed): within 2,200 m of the middle, on ground between 3.5 and 15 m, not
+// steep (the rise over 6 m in x and in z under 5 m together), clear of the
+// runway's area; each 0.7 to 1.5 times its size and turned at random. One
+// instanced model for the trunks and one for the crowns, made instanced
+// before they are added (OpenGL does not see instancing turned on after,
+// Amberwick's ENGINE_GAPS #8).
+//
+// The original's 42 sprite clouds are the engine's own (engine_set_clouds,
+// in main.ae), lit by its sun; their shadows cross the island here.
+
+import std.list
+import ae3d.core
+import ae3d.engine
+import flight.dice
+import flight.dice (Dice)
+import flight.island
+import flight.island (Island)
+import flight.shapes
+
+const MOST = 650
+const PI = 3.14159265358979
+
+struct Tree {
+    x: float
+    y: float
+    z: float
+    size: float
+    turn: float
+}
+
+// The spots, by the original's rules.
+spots(isl: *Island) -> ptr {
+    out = list.new()
+    d = dice.dice(12344)          // its first roll is the original's first (seed 12345)
+    guard = 0
+    while list.size(out) < MOST && guard < 20000 {
+        guard = guard + 1
+        x = (dice.roll(d) * 2.0 - 1.0) * 2200.0
+        z = (dice.roll(d) * 2.0 - 1.0) * 2200.0
+        h = island.terrain(isl, x, z)
+        if h < 3.5 || h > 15.0 { continue }
+        if x > 0.0 - 150.0 && x < 150.0 && z > 0.0 - 200.0 && z < 820.0 { continue }
+        rise = island.terrain(isl, x + 6.0, z) - h
+        if rise < 0.0 { rise = 0.0 - rise }
+        run = island.terrain(isl, x, z + 6.0) - h
+        if run < 0.0 { run = 0.0 - run }
+        if rise + run > 5.0 { continue }
+        t = heap.new(Tree)
+        t.x = x
+        t.y = island.height(isl, x, z)      // on the ground as drawn
+        t.z = z
+        t.size = 0.7 + dice.roll(d) * 0.8
+        t.turn = dice.roll(d) * PI * 2.0
+        list.add_raw(out, t as ptr)
+    }
+    return out
+}
+
+instanced(e: *Engine, mesh: @keep ptr, name: string, hex: int, trees: ptr, lift: float) -> *Model {
+    m = core.model_new()
+    core.model_set_mesh(m, mesh)
+    core.model_set_name(m, name)
+    shapes.paint(m, hex, 1.0)
+    n = list.size(trees)
+    _ok = core.model_enable_instancing(m, n)
+    k = 0
+    while k < n {
+        t = list.get_raw(trees, k) as *Tree
+        s = t.size
+        core.model_set_instance_transform(m, k, core.vec3(t.x, t.y + lift * s, t.z), core.vec3(s, s, s), core.quat_rotate(t.turn, core.vec3(0.0, 1.0, 0.0)))
+        k = k + 1
+    }
+    core.model_recalculate_bounds(m)
+    engine.engine_add_model(e, m)
+    return m
+}
+
+// The forest, in the engine. Its count.
+trees(e: *Engine, isl: *Island) -> int {
+    found = spots(isl)
+    n = list.size(found)
+    if n == 0 { return 0 }
+    trunk = shapes.mesh() {
+        frustum(0.0, 0.0, 0.0, 0.25, 0.38, 2.2, 6, 0.0, 0.0, 0.0)
+    }
+    crown = shapes.mesh() {
+        cone(0.0, 0.0, 0.0, 2.3, 5.6, 7, 0.0, 0.0, 0.0)
+    }
+    _t = instanced(e, trunk, "Tree trunks", 0x6b4a2f, found, 1.1)
+    _c = instanced(e, crown, "Tree crowns", 0x2f6b33, found, 2.2 + 2.6)
+    return n
+}
+
+// The clouds' shadows over the island: a patch about 600 m across.
+cloud_shadows(e: *Engine) {
+    engine.engine_set_cloud_shadows(e, core.env_float("FLIGHT_CLOUD_SCALE", 600.0), 0.35, 0.6, core.env_float("FLIGHT_CLOUD_SHADE", 0.35))
+}

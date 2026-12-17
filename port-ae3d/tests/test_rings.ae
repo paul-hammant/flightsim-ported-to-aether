@@ -1,0 +1,210 @@
+// The ring challenge (flight.rings), seeded, over the island of seed 42: the
+// ring always over land, 500 to 900 m off in any direction, its height kept
+// between 35 m over the ground and 450 m, the island when the plane is far
+// offshore (attempt 13); 100 a ring, 500 more every fifth, the goal at
+// 10,000; the pop; a reset clearing the score. No window.
+
+import std.spec
+import ae3d.core
+import flight.island
+import flight.rings
+import flight.rings (Rings)
+
+extern sqrt(x: float) -> float
+extern atan2(y: float, x: float) -> float
+
+flat_distance(r: *Rings, x: float, z: float) -> float {
+    return sqrt((r.x - x) * (r.x - x) + (r.z - z) * (r.z - z))
+}
+
+placing(fw: @keep ptr) {
+    spec.describe(fw, "where a ring appears") {
+        isl = island.island(42)
+        r = rings.rings(isl, 42)
+        spec.it("over land, every time (the ground there over 4 m)") callback {
+            lowest = 1000.0
+            k = 0
+            while k < 200 {
+                rings.next_ring(r, 0.0, 120.0, 300.0)
+                g = island.terrain(isl, r.x, r.z)
+                if g < lowest { lowest = g }
+                k = k + 1
+            }
+            spec.assert_true(lowest > 4.0, "lowest ground under a ring ${lowest}")
+        }
+        spec.it("500 to 900 m from the plane") callback {
+            near = 100000.0
+            far = 0.0
+            k = 0
+            while k < 200 {
+                rings.next_ring(r, 0.0, 120.0, 300.0)
+                d = flat_distance(r, 0.0, 300.0)
+                if d < near { near = d }
+                if d > far { far = d }
+                k = k + 1
+            }
+            spec.assert_true(near >= 500.0 && far <= 900.0, "from ${near} to ${far} m")
+        }
+        spec.it("in any direction: ahead, behind, either side") callback {
+            quarters = 0
+            seen0 = false
+            seen1 = false
+            seen2 = false
+            seen3 = false
+            k = 0
+            while k < 200 {
+                rings.next_ring(r, 0.0, 120.0, 300.0)
+                a = atan2(r.x, 300.0 - r.z)
+                if a >= 0.0 && a < 1.5708 { seen0 = true }
+                if a >= 1.5708 { seen1 = true }
+                if a < 0.0 && a >= 0.0 - 1.5708 { seen2 = true }
+                if a < 0.0 - 1.5708 { seen3 = true }
+                k = k + 1
+            }
+            spec.assert_true(seen0 && seen1 && seen2 && seen3)
+        }
+        spec.it("at least 35 m over the ground, however low the plane") callback {
+            worst = 1000.0
+            k = 0
+            while k < 100 {
+                rings.next_ring(r, 0.0, 8.0, 300.0)
+                over = r.y - island.terrain(isl, r.x, r.z)
+                if over < worst { worst = over }
+                k = k + 1
+            }
+            spec.assert_true(worst >= 35.0 - 0.0001, "lowest ${worst} m over the ground")
+        }
+        spec.it("no higher than 450 m, however high the plane") callback {
+            highest = 0.0
+            k = 0
+            while k < 100 {
+                rings.next_ring(r, 0.0, 900.0, 300.0)
+                if r.y > highest { highest = r.y }
+                k = k + 1
+            }
+            spec.assert_near(highest, 450.0, 0.0001)
+        }
+        spec.it("within 60 m of the plane's height when it can be") callback {
+            lo = 1000.0
+            hi = 0.0
+            k = 0
+            while k < 100 {
+                rings.next_ring(r, 0.0, 200.0, 300.0)
+                if r.y < lo { lo = r.y }
+                if r.y > hi { hi = r.y }
+                k = k + 1
+            }
+            spec.assert_true(lo >= 140.0 && hi <= 260.0, "rings from ${lo} to ${hi} m")
+        }
+        spec.it("facing the plane") callback {
+            rings.next_ring(r, 0.0, 200.0, 300.0)
+            toward = core.v3_normalize(core.vec3(0.0 - r.x, 200.0 - r.y, 300.0 - r.z))
+            spec.assert_near(core.v3_dot(toward, r.facing), 1.0, 0.00001)
+        }
+        spec.it("far offshore, on the island instead (attempt 13)") callback {
+            worst = 0.0
+            k = 0
+            while k < 50 {
+                rings.next_ring(r, 4200.0, 120.0, 0.0 - 3900.0)
+                d = flat_distance(r, 0.0, 250.0)
+                if d > worst { worst = d }
+                spec.assert_true(island.terrain(isl, r.x, r.z) > 4.0)
+                k = k + 1
+            }
+            spec.assert_true(worst <= 1300.0, "a ring ${worst} m from the island's middle")
+        }
+        spec.it("one seed, the same rings") callback {
+            a = rings.rings(isl, 9)
+            b = rings.rings(isl, 9)
+            rings.next_ring(a, 0.0, 120.0, 300.0)
+            rings.next_ring(b, 0.0, 120.0, 300.0)
+            spec.assert_near(a.x, b.x, 0.0)
+            spec.assert_near(a.y, b.y, 0.0)
+        }
+    }
+}
+
+// Flies the plane through the current ring.
+through(r: *Rings) {
+    rings.update(r, r.x, r.y + 10.0, r.z, 0.016)
+}
+
+scoring(fw: @keep ptr) {
+    spec.describe(fw, "the score") {
+        isl = island.island(42)
+        r = rings.rings(isl, 42)
+        rings.reset(r, 0.0, 120.0, 300.0)
+        spec.it("16 m off the middle is a miss") callback {
+            rings.update(r, r.x, r.y + 16.01, r.z, 0.016)
+            spec.assert_eq(r.rings, 0)
+            spec.assert_eq(r.said, rings.SAID_NOTHING)
+        }
+        spec.it("through it: +100, and the next ring appears at once") callback {
+            was = r.x
+            through(r)
+            spec.assert_eq(r.score, 100)
+            spec.assert_eq(r.rings, 1)
+            spec.assert_eq(r.said, rings.SAID_RING)
+            spec.assert_str_eq(rings.news_text(r), "+100")
+            spec.assert_true(r.x != was)
+        }
+        spec.it("every fifth pays 500 more") callback {
+            through(r)
+            through(r)
+            through(r)
+            spec.assert_eq(r.score, 400)
+            through(r)
+            spec.assert_eq(r.rings, 5)
+            spec.assert_eq(r.score, 1000)
+            spec.assert_eq(r.said, rings.SAID_SET)
+            spec.assert_str_eq(rings.news_text(r), "RING 5 - SET BONUS +500!")
+            spec.assert_near(rings.news_time(r), 2.0, 0.0)
+        }
+        spec.it("10,000 completes the challenge, once") callback {
+            r.score = 9900
+            r.rings = 11
+            through(r)
+            spec.assert_eq(r.score, 10000)
+            spec.assert_true(r.done)
+            spec.assert_eq(r.said, rings.SAID_GOAL)
+            through(r)
+            spec.assert_eq(r.said, rings.SAID_RING)
+        }
+        spec.it("a reset clears the score and the rings") callback {
+            rings.reset(r, 0.0, 7.0, 560.0)
+            spec.assert_eq(r.score, 0)
+            spec.assert_eq(r.rings, 0)
+            spec.assert_false(r.done)
+        }
+    }
+}
+
+popping(fw: @keep ptr) {
+    spec.describe(fw, "the pop") {
+        isl = island.island(42)
+        r = rings.rings(isl, 42)
+        rings.reset(r, 0.0, 120.0, 300.0)
+        spec.it("none before a ring is taken") callback { spec.assert_false(rings.popping(r)) }
+        x = r.x
+        through(r)
+        spec.it("the popped hoop stays where it was") callback { spec.assert_near(r.pop_x, x, 0.0) }
+        rings.update(r, 0.0, 0.0 - 900.0, 0.0, 0.2)
+        spec.it("grows by 2.2 a second and fades over 0.35 s") callback {
+            spec.assert_true(rings.popping(r))
+            t = 0.2
+            spec.assert_near(rings.pop_scale(r), 1.0 + t * 2.2, 0.00001)
+            spec.assert_near(rings.pop_alpha(r), 1.0 - t / 0.35, 0.00001)
+        }
+        rings.update(r, 0.0, 0.0 - 900.0, 0.0, 0.2)
+        spec.it("and is gone after") callback { spec.assert_false(rings.popping(r)) }
+    }
+}
+
+main() {
+    fw = spec.init()
+    println("the ring challenge (flight.rings)")
+    placing(fw)
+    scoring(fw)
+    popping(fw)
+    return spec.run_summary(fw)
+}

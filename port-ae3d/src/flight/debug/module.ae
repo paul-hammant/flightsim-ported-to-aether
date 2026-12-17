@@ -8,6 +8,8 @@
 //     FLIGHT_THROTTLE=0..1       with that throttle
 //     FLIGHT_PITCH=deg FLIGHT_ROLL=deg   in that attitude
 //     FLIGHT_RING=x,y,z          the first ring there
+//     FLIGHT_RINGS=n             n rings already taken (and their score)
+//     FLIGHT_HUD=0               no HUD
 //     FLIGHT_DEMO=n              fly demo n (flight.demos)
 //     FLIGHT_LOG=1               the original's __debug.state, printed each second
 //     FLIGHT_MUTE=1              start muted

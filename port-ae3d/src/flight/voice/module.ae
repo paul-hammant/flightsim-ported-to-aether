@@ -1,0 +1,108 @@
+// flight.voice: the engine's sound and the wind, made as they are heard
+// (ae3d.synth, docs/audio-dsp.md), no samples, as the original's WebAudio
+// graph (README "Synthesized engine sound", attempt 12):
+//
+// - a sawtooth drone at the revs, with a square partial at 2.02 x;
+// - the prop's chop at 0.25 x the revs. The original moved the drone's gain
+//   with a sawtooth LFO at that rate; the synth's LFO rate is fixed when it
+//   is made (ENGINE_GAPS #4), so here the chop is an FM pair whose modulator
+//   runs at 0.25 x the carrier, which follows the revs as every oscillator
+//   does and puts the same sidebands (f +- f/4) round the drone;
+// - the wind: white noise through a 500 Hz low pass, louder with speed.
+//
+// The revs are 45 + throttle x 85 + min(speed, 40) x 0.7 Hz (idle ~45, full
+// power ~120); the engine's level 0.04 + throttle x 0.10, the wind's
+// min(speed, 40) / 40 x 0.05; both nothing when muted or crashed. Each set
+// glides (the original's setTargetAtTime), so nothing clicks.
+
+import ae3d.core
+import ae3d.engine
+import ae3d.dsp
+import ae3d.synth
+import ae3d.synth (SynthMixer, SynthVoice)
+import flight.model
+import flight.model (Flight)
+
+const BASE = 100.0       // the drone's pitch as made; set_pitch moves it to the revs
+const PARTIAL = 2.02
+const CHOP = 0.25
+
+struct Voice {
+    mixer: ptr       // *SynthMixer
+    drone: ptr       // *SynthVoice
+    wind: ptr        // *SynthVoice
+    player: ptr      // *SynthPlayer, or null (offline)
+    muted: bool
+}
+
+// ── The numbers (pure) ─────────────────────────────────────────────────
+
+minf(a: float, b: float) -> float {
+    if a < b { return a }
+    return b
+}
+
+rpm(f: *Flight) -> float { return 45.0 + f.throttle * 85.0 + minf(f.speed, 40.0) * 0.7 }
+
+silent(f: *Flight, muted: bool) -> bool { return muted || f.mode == model.CRASHED }
+
+engine_gain(f: *Flight, muted: bool) -> float {
+    if silent(f, muted) { return 0.0 }
+    return 0.04 + f.throttle * 0.10
+}
+
+wind_gain(f: *Flight, muted: bool) -> float {
+    if silent(f, muted) { return 0.0 }
+    return minf(f.speed, 40.0) / 40.0 * 0.05
+}
+
+// ── The voices ─────────────────────────────────────────────────────────
+
+// The mixer and its two voices; played to the device when `e` is given
+// (AE3D_AUDIO=0 opens none), rendered offline by a test when it is not.
+voice(e: *Engine) -> *Voice {
+    s = heap.new(Voice)
+    m = synth.mixer(48000) {
+        bus("engine") {
+            compressor(0.0 - 12.0, 2.0)
+        }
+        master() {
+            limiter(0.0 - 1.0)
+        }
+    }
+    // the drone, its partial and the chop, at BASE until the revs move it
+    s.drone = synth.voice(m, "engine") {
+        saw(BASE, 0.5)  tag("drone")
+        square(BASE * PARTIAL, 0.10)  tag("partial")
+        fm(BASE) {
+            op(1.0, 0.18)
+            op(CHOP, 1.6)
+        }
+        tag("chop")
+        lowpass(2400.0, 0.8)
+        gain(0.0)  tag("master")
+        glide(0.08)
+    } as ptr
+    // the wind past the airframe
+    s.wind = synth.voice(m, "engine") {
+        white(1.0)
+        lowpass(500.0)
+        gain(0.0)  tag("wind")
+        glide(0.1)
+    } as ptr
+    s.mixer = m as ptr
+    s.muted = false
+    s.player = null
+    if e != null { s.player = synth.play(e, m) as ptr }
+    return s
+}
+
+// The voices follow the flight (each frame).
+follow(s: *Voice, f: *Flight) {
+    d = s.drone as *SynthVoice
+    synth.set_pitch(d, rpm(f) / BASE)
+    synth.set(d, "master", engine_gain(f, s.muted))
+    synth.set(s.wind as *SynthVoice, "wind", wind_gain(f, s.muted))
+}
+
+toggle_mute(s: *Voice) { s.muted = !s.muted }

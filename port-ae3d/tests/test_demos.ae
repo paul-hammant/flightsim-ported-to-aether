@@ -1,0 +1,154 @@
+// The demos (flight.demos): the table, and each demo's plan flying the real
+// flight model over the island of seed 42 to its end: airborne, a ring
+// taken, a gentle landing, a crash, a stall and the way out of it.
+
+import std.spec
+import flight.model
+import flight.model (Flight, Controls)
+import flight.demos
+import flight.demos (DemoPlan)
+import flight.island
+import flight.island (Island)
+import flight.runway
+import flight.rings
+import flight.rings (Rings)
+
+const DT = 0.0166666667
+
+struct Run {
+    airborne_at: float
+    landed: int
+    crashed: int
+    resets: int
+    stalled_at: float
+    rings: int
+    lowest_speed: float
+}
+
+// Demo `n` flown for `seconds`; what happened.
+fly(isl: *Island, n: int, seconds: float) -> *Run {
+    p = demos.plan(n)
+    f = model.flight()
+    demos.start(p, f)
+    r = rings.rings(isl, 42)
+    rings.reset(r, f.x, f.y, f.z)
+    run = heap.new(Run)
+    run.airborne_at = 0.0 - 1.0
+    run.stalled_at = 0.0 - 1.0
+    run.lowest_speed = 1000.0
+    t = 0.0
+    while t < seconds {
+        c = demos.controls(p, t, f, model.idle(), r.x, r.y, r.z, runway.ground(isl, f.x, f.z))
+        model.step(f, c, DT, runway.ground_fn, isl as ptr)
+        rings.update(r, f.x, f.y, f.z, DT)
+        if f.said == model.SAID_AIRBORNE && run.airborne_at < 0.0 { run.airborne_at = t }
+        if f.said == model.SAID_LANDED { run.landed = run.landed + 1 }
+        if f.said == model.SAID_CRASHED { run.crashed = run.crashed + 1 }
+        if f.said == model.SAID_RESET { run.resets = run.resets + 1 }
+        if model.stalled(f) && run.stalled_at < 0.0 { run.stalled_at = t }
+        if f.mode == model.AIR && f.speed < run.lowest_speed { run.lowest_speed = f.speed }
+        t = t + DT
+    }
+    run.rings = r.rings
+    return run
+}
+
+table(fw: @keep ptr) {
+    spec.describe(fw, "the demos' table") {
+        spec.it("no demo takes nothing over") callback {
+            idle = demos.plan(0)
+            f = model.flight()
+            c = demos.controls(idle, 5.0, f, model.controls(0.5, 0.25, 0.0 - 1.0, true), 0.0, 0.0, 0.0, 0.0)
+            spec.assert_near(c.throttle, 0.5, 0.0)
+            spec.assert_near(c.pitch, 0.25, 0.0)
+            spec.assert_true(c.brake)
+        }
+        spec.it("a demo not in the table is none") callback { spec.assert_str_eq(demos.plan(99).words, "") }
+        spec.it("a demo has its words") callback { spec.assert_str_eq(demos.plan(4).words, "dives into the ground: too hard, a crash, back on the runway") }
+        spec.it("another demo's block leaves this plan alone") callback {
+            one = demos.plan(1)
+            spec.assert_false(one.in_air)
+            f = model.flight()
+            demos.start(one, f)
+            spec.assert_eq(f.mode, model.GROUND)
+        }
+        spec.it("demo 4 starts in the air, where it says") callback {
+            f = model.flight()
+            demos.start(demos.plan(4), f)
+            spec.assert_eq(f.mode, model.AIR)
+            spec.assert_near(f.y, 150.0, 0.0)
+            spec.assert_near(f.speed, 40.0, 0.0)
+        }
+        spec.it("where a demo has no hand, the player's comes through") callback {
+            one = demos.plan(1)
+            f = model.flight()
+            c = demos.controls(one, 1.0, f, model.controls(0.0, 0.0, 0.7, false), 0.0, 0.0, 0.0, 0.0)
+            spec.assert_near(c.throttle, 1.0, 0.0)
+            spec.assert_near(c.roll, 0.7, 0.0)
+        }
+    }
+}
+
+flown(fw: @keep ptr) {
+    spec.describe(fw, "each demo flown") {
+        isl = island.island(42)
+        spec.it("1 is airborne at 3 s and never comes down") callback {
+            run = fly(isl, 1, 25.0)
+            spec.assert_near(run.airborne_at, 3.0, 0.05)
+            spec.assert_eq(run.landed + run.crashed, 0)
+        }
+        spec.it("2 takes rings") callback {
+            run = fly(isl, 2, 120.0)
+            spec.assert_true(run.rings >= 2, "${run.rings} rings in two minutes")
+            spec.assert_eq(run.crashed, 0)
+        }
+        spec.it("3 lands on the grass, gently, and stops") callback {
+            run = fly(isl, 3, 60.0)
+            spec.assert_eq(run.landed, 1)
+            spec.assert_eq(run.crashed, 0)
+        }
+        spec.it("4 crashes, and is back on the runway 3 s later") callback {
+            run = fly(isl, 4, 15.0)
+            spec.assert_eq(run.crashed, 1)
+            spec.assert_eq(run.resets, 1)
+        }
+        spec.it("5 stalls with the nose held up") callback {
+            run = fly(isl, 5, 30.0)
+            spec.assert_true(run.stalled_at > 0.0 && run.stalled_at < 8.0, "stalled at ${run.stalled_at}")
+        }
+        spec.it("and flies out of it, never touching the ground") callback {
+            p = demos.plan(5)
+            f = model.flight()
+            demos.start(p, f)
+            t = 0.0
+            while t < 30.0 {
+                c = demos.controls(p, t, f, model.idle(), 0.0, 0.0, 0.0, 0.0)
+                model.step(f, c, DT, runway.ground_fn, isl as ptr)
+                t = t + DT
+            }
+            spec.assert_eq(f.mode, model.AIR)
+            spec.assert_true(f.speed > model.V_STALL, "speed ${f.speed} at 30 s")
+        }
+        spec.it("6 turns left round the island") callback {
+            p = demos.plan(6)
+            f = model.flight()
+            demos.start(p, f)
+            t = 0.0
+            while t < 20.0 {
+                c = demos.controls(p, t, f, model.idle(), 0.0, 0.0, 0.0, 0.0)
+                model.step(f, c, DT, runway.ground_fn, isl as ptr)
+                t = t + DT
+            }
+            spec.assert_eq(f.mode, model.AIR)
+            spec.assert_true(f.heading < 0.0 - 1.0, "heading ${f.heading}")
+        }
+    }
+}
+
+main() {
+    fw = spec.init()
+    println("the demos (flight.demos)")
+    table(fw)
+    flown(fw)
+    return spec.run_summary(fw)
+}

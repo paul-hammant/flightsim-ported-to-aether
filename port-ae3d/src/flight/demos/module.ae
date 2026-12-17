@@ -1,0 +1,234 @@
+// flight.demos: what FLIGHT_DEMO=n flies, as one table. Each demo is a block
+// of where it starts and what it does with the controls when (seconds from
+// the start); the frame asks the plan for the controls, and the plan gives
+// back the player's wherever it says nothing. The demo flies the real flight
+// model: its hands are the same Controls the keys make.
+//
+// The table is the list of demos with their words, so it is also their
+// documentation; FLIGHT_DEMO prints the chosen one's words at the start.
+//
+//     demo(3, "glides down and lands on the grass beside the runway") {
+//         start_air(24.0, 40.0, 900.0, 0.0, 26.0, 0.3)     // x, y, z, heading (deg), speed, throttle
+//         hold_speed(0.0, 60.0, 24.0)                     // from, to, m/s: the throttle's hand
+//         hold_sink(0.0, 60.0, 2.5, 3.0)                  // m/s down, flare under 3 m
+//         brake(30.0, 60.0)
+//     }
+//
+// The hands: throttle / pitch / roll (from, to, input), brake (from, to);
+// and three that fly by what they see: hold_pitch (a nose attitude),
+// hold_speed (a speed on the throttle), hold_sink (a glide with a flare), and
+// seek_rings (banks and pitches toward the next ring).
+
+import std.list
+import flight.model
+import flight.model (Flight, Controls)
+
+extern atan2(y: float, x: float) -> float
+extern asin(x: float) -> float
+extern sqrt(x: float) -> float
+extern floor(x: float) -> float
+
+const PI = 3.14159265358979
+
+const HAND_THROTTLE = 0
+const HAND_PITCH = 1
+const HAND_ROLL = 2
+const HAND_BRAKE = 3
+const HOLD_PITCH = 4
+const HOLD_SPEED = 5
+const HOLD_SINK = 6
+const SEEK_RINGS = 7
+const LEVEL_WINGS = 8
+
+struct Step {
+    kind: int
+    from: float
+    to: float
+    a: float
+    b: float
+}
+
+struct DemoPlan {
+    number: int
+    words: string
+    in_air: bool          // where it starts: the runway, or the air
+    x: float
+    y: float
+    z: float
+    heading: float        // radians
+    speed: float
+    throttle: float
+    ring: bool            // the first ring placed
+    ring_x: float
+    ring_y: float
+    ring_z: float
+    steps: ptr            // list of *Step
+}
+
+// The plan for demo `number` (0: none, nothing taken over).
+plan(number: int) -> *DemoPlan {
+    return demos(number) {
+        demo(1, "opens the throttle on the runway, pulls up at 3 s and climbs away") {
+            throttle(0.0, 30.0, 1.0)
+            pitch(3.0, 3.6, 1.0)
+            hold_pitch(3.6, 30.0, 0.2)
+        }
+        demo(2, "flies to the rings and through them, one after another") {
+            start_air(0.0, 120.0, 300.0, 0.0, 30.0, 0.6)
+            hold_speed(0.0, 600.0, 30.0)
+            seek_rings(0.0, 600.0)
+        }
+        demo(3, "glides down and lands on the grass beside the runway") {
+            start_air(24.0, 40.0, 1100.0, 0.0, 26.0, 0.3)
+            hold_speed(0.0, 30.0, 24.0)
+            hold_sink(0.0, 60.0, 2.5, 4.0)
+            throttle(30.0, 60.0, 0.0 - 1.0)
+            brake(30.0, 60.0)
+        }
+        demo(4, "dives into the ground: too hard, a crash, back on the runway") {
+            start_air(0.0, 150.0, 200.0, 0.0, 40.0, 0.8)
+            pitch(0.5, 20.0, 0.0 - 1.0)
+        }
+        demo(5, "holds the nose up into the stall, then lowers it and flies out") {
+            start_air(0.0, 300.0, 300.0, 0.0, 30.0, 1.0)
+            throttle(0.0, 30.0, 1.0)
+            pitch(0.0, 8.0, 1.0)
+            pitch(8.0, 10.0, 0.0 - 1.0)
+            hold_pitch(10.0, 30.0, 0.0)
+        }
+        demo(6, "takes off, turns left round the island and climbs") {
+            throttle(0.0, 60.0, 1.0)
+            pitch(3.0, 3.6, 1.0)
+            hold_pitch(3.6, 60.0, 0.12)
+            roll(8.0, 60.0, 0.5)
+        }
+    }
+}
+
+// ── The table's words ──────────────────────────────────────────────────
+
+demos(number: int) -> *DemoPlan {
+    p = heap.new(DemoPlan)
+    p.number = number
+    p.words = ""
+    p.in_air = false
+    p.ring = false
+    p.steps = list.new()
+    return p
+}
+
+// Demo `n`: its block fills the plan when it is the one chosen, and is
+// ignored otherwise (its setters are given nothing).
+demo(_ctx: @into ptr, n: int, words: string) -> ptr {
+    p = _ctx as *DemoPlan
+    if p == null || p.number != n { return null }
+    p.words = words
+    return p as ptr
+}
+
+start_air(_ctx: ptr, x: float, y: float, z: float, heading_deg: float, speed: float, throttle: float) {
+    if _ctx == null { return }
+    p = _ctx as *DemoPlan
+    p.in_air = true
+    p.x = x
+    p.y = y
+    p.z = z
+    p.heading = heading_deg * PI / 180.0
+    p.speed = speed
+    p.throttle = throttle
+}
+
+ring_at(_ctx: ptr, x: float, y: float, z: float) {
+    if _ctx == null { return }
+    p = _ctx as *DemoPlan
+    p.ring = true
+    p.ring_x = x
+    p.ring_y = y
+    p.ring_z = z
+}
+
+step(_ctx: ptr, kind: int, from: float, to: float, a: float, b: float) {
+    if _ctx == null { return }
+    s = heap.new(Step)
+    s.kind = kind
+    s.from = from
+    s.to = to
+    s.a = a
+    s.b = b
+    list.add_raw((_ctx as *DemoPlan).steps, s as ptr)
+}
+
+throttle(_ctx: ptr, from: float, to: float, input: float) { step(_ctx, HAND_THROTTLE, from, to, input, 0.0) }
+pitch(_ctx: ptr, from: float, to: float, input: float) { step(_ctx, HAND_PITCH, from, to, input, 0.0) }
+roll(_ctx: ptr, from: float, to: float, input: float) { step(_ctx, HAND_ROLL, from, to, input, 0.0) }
+brake(_ctx: ptr, from: float, to: float) { step(_ctx, HAND_BRAKE, from, to, 1.0, 0.0) }
+hold_pitch(_ctx: ptr, from: float, to: float, radians: float) { step(_ctx, HOLD_PITCH, from, to, radians, 0.0) }
+hold_speed(_ctx: ptr, from: float, to: float, speed: float) { step(_ctx, HOLD_SPEED, from, to, speed, 0.0) }
+hold_sink(_ctx: ptr, from: float, to: float, sink: float, flare: float) { step(_ctx, HOLD_SINK, from, to, sink, flare) }
+seek_rings(_ctx: ptr, from: float, to: float) { step(_ctx, SEEK_RINGS, from, to, 0.0, 0.0) }
+level_wings(_ctx: ptr, from: float, to: float) { step(_ctx, LEVEL_WINGS, from, to, 0.0, 0.0) }
+
+// ── Flying it ──────────────────────────────────────────────────────────
+
+clampf(v: float, a: float, b: float) -> float {
+    if v < a { return a }
+    if v > b { return b }
+    return v
+}
+
+// The flight where the plan starts it (on the runway if it says nothing).
+start(p: *DemoPlan, f: *Flight) {
+    if !p.in_air { return }
+    model.airborne(f, p.x, p.y, p.z, p.heading, p.speed)
+    f.throttle = p.throttle
+}
+
+taking_over(p: *DemoPlan) -> bool { return p.number > 0 && p.words != "" }
+
+// The elevator that brings the nose to `target` radians.
+toward_pitch(f: *Flight, target: float) -> float { return clampf((target - f.pitch) * 4.0, 0.0 - 1.0, 1.0) }
+
+// The ring's bearing from the nose, radians in [-pi, pi).
+bearing(f: *Flight, rx: float, rz: float) -> float {
+    rel = atan2(rx - f.x, 0.0 - (rz - f.z)) - f.heading
+    w = rel + PI
+    w = w - floor(w / (2.0 * PI)) * 2.0 * PI
+    return w - PI
+}
+
+// The controls at `t` seconds: the plan's where it has a hand on them, the
+// player's `c` elsewhere. (rx, ry, rz) the ring; `below` the ground's height
+// under the plane.
+controls(p: *DemoPlan, t: float, f: *Flight, c: Controls, rx: float, ry: float, rz: float, below: float) -> Controls {
+    out = c
+    if !taking_over(p) { return out }
+    k = 0
+    while k < list.size(p.steps) {
+        s = list.get_raw(p.steps, k) as *Step
+        if t >= s.from && t < s.to {
+            if s.kind == HAND_THROTTLE { out.throttle = s.a }
+            if s.kind == HAND_PITCH { out.pitch = s.a }
+            if s.kind == HAND_ROLL { out.roll = s.a }
+            if s.kind == HAND_BRAKE { out.brake = true }
+            if s.kind == HOLD_PITCH { out.pitch = toward_pitch(f, s.a) }
+            if s.kind == HOLD_SPEED { out.throttle = clampf((s.a - f.speed) * 0.5, 0.0 - 1.0, 1.0) }
+            if s.kind == LEVEL_WINGS { out.roll = 0.0 }
+            if s.kind == HOLD_SINK && f.mode == model.AIR {
+                over = f.y - model.GEAR_H - below
+                sink = s.a
+                if over < s.b { sink = 0.8 }
+                out.pitch = toward_pitch(f, asin(clampf((0.0 - sink) / (f.speed + 0.001), 0.0 - 1.0, 1.0)))
+            }
+            if s.kind == SEEK_RINGS && f.mode == model.AIR {
+                b = bearing(f, rx, rz)
+                out.roll = clampf((0.0 - b) * 2.0, 0.0 - 1.0, 1.0)
+                flat = sqrt((rx - f.x) * (rx - f.x) + (rz - f.z) * (rz - f.z))
+                climb = clampf(atan2(ry - f.y, flat), 0.0 - 0.3, 0.3)
+                if f.y - below < 40.0 { climb = 0.25 }
+                out.pitch = toward_pitch(f, climb)
+            }
+        }
+        k = k + 1
+    }
+    return out
+}

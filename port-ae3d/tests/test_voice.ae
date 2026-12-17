@@ -1,0 +1,151 @@
+// The engine's sound (flight.voice), heard by measuring it: the mixer
+// rendered offline (synth.render), so no device and no speaker. The revs,
+// the levels, silence when muted or crashed; the partial at 2.02 x and the
+// chop's sidebands at +-0.25 x found in the rendered drone (Goertzel).
+
+import std.spec
+import ae3d.synth
+import ae3d.synth (SynthMixer, SynthVoice)
+import flight.model
+import flight.model (Flight)
+import flight.voice
+import flight.voice (Voice)
+
+extern calloc(count: int, size: int) -> ptr
+extern free(p: ptr)
+extern cos(x: float) -> float
+extern sqrt(x: float) -> float
+
+const RATE = 48000
+
+flying(throttle: float, speed: float) -> *Flight {
+    f = model.flight()
+    model.airborne(f, 0.0, 100.0, 0.0, 0.0, speed)
+    f.throttle = throttle
+    return f
+}
+
+// `seconds` of the mix (left channel), into a fresh buffer of floats.
+render(s: *Voice, seconds: float) -> ptr {
+    frames = ((RATE as float) * seconds) as int
+    out = calloc(frames * 2, 4)
+    synth.render(s.mixer as *SynthMixer, out, frames)
+    return out
+}
+
+peak(s: *Voice, seconds: float) -> float {
+    frames = ((RATE as float) * seconds) as int
+    out = render(s, seconds)
+    o = out as f32[]
+    most = 0.0
+    i = 0
+    while i < frames * 2 {
+        v = o[i] as float
+        if v < 0.0 { v = 0.0 - v }
+        if v > most { most = v }
+        i = i + 1
+    }
+    free(out)
+    return most
+}
+
+// The power of `hz` in `frames` frames of the left channel (Goertzel).
+power(buf: ptr, frames: int, hz: float) -> float {
+    o = buf as f32[]
+    w = 2.0 * 3.14159265358979 * hz / (RATE as float)
+    k = 2.0 * cos(w)
+    s1 = 0.0
+    s2 = 0.0
+    i = 0
+    while i < frames {
+        s0 = (o[i * 2] as float) + k * s1 - s2
+        s2 = s1
+        s1 = s0
+        i = i + 1
+    }
+    return s1 * s1 + s2 * s2 - k * s1 * s2
+}
+
+numbers(fw: @keep ptr) {
+    spec.describe(fw, "the numbers") {
+        spec.it("the revs: 45 + throttle x 85 + min(speed, 40) x 0.7") callback {
+            spec.assert_near(voice.rpm(flying(0.0, 0.0)), 45.0, 0.0001)
+            spec.assert_near(voice.rpm(flying(1.0, 20.0)), 144.0, 0.0001)
+            spec.assert_near(voice.rpm(flying(0.5, 70.0)), 45.0 + 42.5 + 28.0, 0.0001)
+        }
+        spec.it("the engine's level: 0.04 idle to 0.14 full") callback {
+            spec.assert_near(voice.engine_gain(flying(0.0, 0.0), false), 0.04, 0.0001)
+            spec.assert_near(voice.engine_gain(flying(1.0, 30.0), false), 0.14, 0.0001)
+        }
+        spec.it("the wind's: min(speed, 40) / 40 x 0.05") callback {
+            spec.assert_near(voice.wind_gain(flying(0.0, 20.0), false), 0.025, 0.0001)
+            spec.assert_near(voice.wind_gain(flying(0.0, 90.0), false), 0.05, 0.0001)
+        }
+        spec.it("nothing when muted") callback {
+            spec.assert_near(voice.engine_gain(flying(1.0, 30.0), true), 0.0, 0.0)
+            spec.assert_near(voice.wind_gain(flying(1.0, 30.0), true), 0.0, 0.0)
+        }
+        spec.it("nothing when crashed") callback {
+            f = flying(1.0, 30.0)
+            f.mode = model.CRASHED
+            spec.assert_near(voice.engine_gain(f, false), 0.0, 0.0)
+            spec.assert_near(voice.wind_gain(f, false), 0.0, 0.0)
+        }
+    }
+}
+
+heard(fw: @keep ptr) {
+    spec.describe(fw, "the voices, rendered") {
+        s = voice.voice(null)
+        f = flying(1.0, 30.0)
+        voice.follow(s, f)
+        spec.it("full throttle sounds") callback { spec.assert_true(peak(s, 0.5) > 0.02) }
+        spec.it("at the revs") callback {
+            want = voice.rpm(f) / voice.BASE
+            spec.assert_near(synth.voice_pitch(s.drone as *SynthVoice), want, 0.001)
+        }
+        spec.it("muted, it falls silent") callback {
+            voice.toggle_mute(s)
+            voice.follow(s, f)
+            _settle = peak(s, 0.5)
+            spec.assert_true(peak(s, 0.3) < 0.0005)
+            voice.toggle_mute(s)
+        }
+        spec.it("crashed, too") callback {
+            f.mode = model.CRASHED
+            voice.follow(s, f)
+            _settle = peak(s, 0.5)
+            spec.assert_true(peak(s, 0.3) < 0.0005)
+        }
+    }
+}
+
+spectrum(fw: @keep ptr) {
+    spec.describe(fw, "the drone's spectrum, at 100 Hz revs") {
+        s = voice.voice(null)
+        f = flying(0.0, 0.0)
+        f.throttle = 55.0 / 85.0          // 45 + 55 = 100 Hz
+        voice.follow(s, f)
+        synth.set(s.wind as *SynthVoice, "wind", 0.0)
+        _settle = peak(s, 0.5)
+        frames = RATE
+        buf = render(s, 1.0)
+        spec.it("a partial at 2.02 x, not on the saw's harmonics") callback {
+            spec.assert_true(power(buf, frames, 202.0) > 20.0 * power(buf, frames, 185.0), "202 Hz against 185 Hz")
+        }
+        spec.it("the chop's sidebands at 0.75 x and 1.25 x") callback {
+            off = power(buf, frames, 110.0)
+            spec.assert_true(power(buf, frames, 75.0) > 20.0 * off, "75 Hz against 110 Hz")
+            spec.assert_true(power(buf, frames, 125.0) > 20.0 * off, "125 Hz against 110 Hz")
+        }
+    }
+}
+
+main() {
+    fw = spec.init()
+    println("the engine's sound (flight.voice)")
+    numbers(fw)
+    heard(fw)
+    spectrum(fw)
+    return spec.run_summary(fw)
+}

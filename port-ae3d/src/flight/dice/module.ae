@@ -1,0 +1,28 @@
+// flight.dice: the one seeded generator for the game's chance (where the
+// next ring goes, and how high), so every test and every demo repeats. The
+// island's noise takes the same seed (flight.island).
+//
+// Park and Miller's minimal standard (16807 mod 2^31 - 1), as the original
+// used for its trees.
+
+struct Dice {
+    state: long
+}
+
+dice(seed: int) -> *Dice {
+    d = heap.new(Dice)
+    reseed(d, seed)
+    return d
+}
+
+reseed(d: *Dice, seed: int) {
+    s = (seed as long) % 2147483646
+    if s < 0 { s = 0 - s }
+    d.state = s + 1
+}
+
+// A number in [0, 1).
+roll(d: *Dice) -> float {
+    d.state = (d.state * 16807) % 2147483647
+    return ((d.state - 1) as float) / 2147483646.0
+}

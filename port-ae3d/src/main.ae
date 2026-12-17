@@ -54,6 +54,9 @@ main() {
     g_palette = afternoon(g.hour) as ptr
     engine.engine_set_clouds(e, 0.35, 1.0)
     engine.engine_set_shadow_distance(e, 400.0)
+    // fxaa, and bloom so the ring's glow reads (the original's emissive
+    // could not glow)
+    engine.engine_set_post(e, true, true, core.env_float("FLIGHT_BLOOM_AT", 1.0), core.env_float("FLIGHT_BLOOM", 0.5))
     engine.engine_set_camera_input(e, false)
     holder = engine.object(e, "Flight", null)
     engine.script(holder, "flight", null, start, update)

@@ -113,3 +113,26 @@ Build, play, look:
   tests/test_controls.ae (21): every name the flight's own, six actions, each
   key and pad button read as the model's controls, D not cancelled by the
   engine's strafe, R once a press. All seen failing against broken copies.
+
+## Phase 5: rings and the HUD (done)
+
+- `flight.dice`: the one seeded generator (Park-Miller), from the island's
+  seed, so every test and demo repeats.
+- `flight.rings`: one hoop at a time over land (ground > 4 m), 500 to 900 m
+  away in any direction, else on the island when far offshore, height the
+  plane's +-60 m kept within ground + 35 .. 450 m, facing the plane; a pass
+  within 16 m: +100, +500 every fifth, the goal 10,000 once; the popped hoop
+  grows 2.2 a second and fades over 0.35 s while the next appears. The hoop
+  is a `shapes` torus, amber, emissive; the engine's bloom
+  (`engine_set_post`) makes it glow a little, which the original cannot.
+- `flight.panel` (`ae3d.hudvg`): the original's text panel top left (the
+  stall warning in amber), the ring arrow and distance top right, the big
+  message (AIRBORNE 1.6 s, LANDED 4 s, CRASHED 3 s, +100, the set bonus 2 s,
+  the goal 6 s) and the help line; the sums are pure functions.
+- Debug: `FLIGHT_RING=x,y,z`, `FLIGHT_RINGS=n` (n already taken), `FLIGHT_HUD=0`.
+- Shots: shots/p5-ring-ahead (a ring 200 m ahead), p5-set-bonus (the fifth
+  ring's message), -vk and -gl; the renderers agree.
+- tests/test_rings.ae (18), tests/test_panel.ae (14). Every case seen failing
+  against a broken copy (about 40 mutants; three tests were strengthened
+  after mutants survived them: the height spread, the offshore fallback,
+  the seed).

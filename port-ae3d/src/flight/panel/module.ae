@@ -1,0 +1,215 @@
+// flight.panel: the HUD (README "HUD"), drawn with ae3d.hudvg over the scene
+// on both renderers. Top left the original's text panel (mode, speed in
+// km/h and m/s, altitude, throttle, score and rings, the stall warning in
+// amber, position); top right the ring's bearing as an arrow (0 = dead
+// ahead, 180 = behind, attempt 14) and its distance; a big message in the
+// middle for a while (AIRBORNE, LANDED, CRASHED, the rings' news); the help
+// line at the foot.
+//
+// What is shown is worked out by pure functions of the flight and the
+// rings (tests/test_panel.ae); `draw` only lays it out.
+
+import std.string
+import ae3d.core
+import ae3d.engine
+import ae3d.hud
+import ae3d.hudvg
+import ae3d.platform
+import flight.model
+import flight.model (Flight)
+import flight.rings
+import flight.rings (Rings)
+
+extern atan2(y: float, x: float) -> float
+extern sqrt(x: float) -> float
+extern floor(x: float) -> float
+
+const PI = 3.14159265358979
+const HELP = "W/S throttle   Up/Down pitch   Left/Right or A/D bank   Space brake   R reset   M sound"
+
+struct Panel {
+    words: string
+    words_t: float     // seconds left to show it
+    muted: bool
+}
+
+hud_panel() -> *Panel {
+    p = heap.new(Panel)
+    p.words = ""
+    p.words_t = 0.0
+    p.muted = false
+    return p
+}
+
+// A message for `seconds` (0: until replaced), "" to clear it.
+say(p: *Panel, text: string, seconds: float) {
+    p.words = string.copy(text)
+    p.words_t = seconds
+    if seconds <= 0.0 { p.words_t = 1000000.0 }
+    if text == "" { p.words_t = 0.0 }
+}
+
+tick(p: *Panel, dt: float) {
+    if p.words_t > 0.0 {
+        p.words_t = p.words_t - dt
+        if p.words_t <= 0.0 { p.words = "" }
+    }
+}
+
+showing(p: *Panel) -> string {
+    if p.words_t > 0.0 { return p.words }
+    return ""
+}
+
+// The flight's news as the original said it.
+flight_news(p: *Panel, f: *Flight) {
+    if f.said == model.SAID_AIRBORNE { say(p, "AIRBORNE", 1.6) }
+    if f.said == model.SAID_LANDED { say(p, "LANDED - nice touchdown! Throttle up and pull up to take off again.", 4.0) }
+    if f.said == model.SAID_CRASHED { say(p, "CRASHED - too hard. Resetting...", 3.0) }
+    if f.said == model.SAID_RESET { say(p, "", 0.0) }
+}
+
+// ── What is shown ──────────────────────────────────────────────────────
+
+// v to `places` decimals, as JavaScript's toFixed.
+fixed(v: float, places: int) -> string {
+    scale = 1.0
+    k = 0
+    while k < places {
+        scale = scale * 10.0
+        k = k + 1
+    }
+    neg = v < 0.0
+    a = v
+    if neg { a = 0.0 - a }
+    n = floor(a * scale + 0.5) as long
+    whole = n / (scale as long)
+    frac = n % (scale as long)
+    sign = ""
+    if neg && n > 0 { sign = "-" }
+    if places == 0 { return "${sign}${whole}" }
+    digits = "${frac}"
+    while string.length(digits) < places { digits = "0${digits}" }
+    return "${sign}${whole}.${digits}"
+}
+
+kmh(f: *Flight) -> string { return fixed(f.speed * 3.6, 0) }
+
+// The ring's bearing from the nose, degrees, wrapped to [-180, 180).
+ring_bearing(f: *Flight, rx: float, rz: float) -> float {
+    dx = rx - f.x
+    dz = rz - f.z
+    rel = atan2(dx, 0.0 - dz) - f.heading
+    two = 2.0 * PI
+    w = rel + PI
+    w = w - floor(w / two) * two
+    return (w - PI) * 180.0 / PI
+}
+
+ring_distance_text(f: *Flight, r: *Rings) -> string {
+    return "${fixed(rings.distance(r, f.x, f.y, f.z), 0)} m"
+}
+
+stall_warning(f: *Flight) -> bool { return model.stalled(f) }
+
+// The panel's lines, as the original's.
+lines(f: *Flight, r: *Rings) -> string {
+    t = "MODE     ${model.mode_name(f)}\n"
+    t = "${t}SPEED    ${kmh(f)} km/h  (${fixed(f.speed, 1)} m/s)\n"
+    t = "${t}ALT      ${fixed(model.altitude(f), 1)} m\n"
+    t = "${t}THROTTLE ${fixed(f.throttle * 100.0, 0)}%\n"
+    t = "${t}SCORE    ${r.score} / ${rings.CH_GOAL}  (rings ${r.rings})\n"
+    t = "${t}POS      ${fixed(f.x, 0)}, ${fixed(f.y, 0)}, ${fixed(f.z, 0)}"
+    return t
+}
+
+// ── Drawn ──────────────────────────────────────────────────────────────
+
+draw(p: *Panel, e: *Engine, f: *Flight, r: *Rings) {
+    ui = engine.engine_hud(e)
+    k = hud.scale(ui)
+    win = engine.engine_window(e)
+    sw = (platform.window_fb_width(win) as float) / k
+    sh = (platform.window_fb_height(win) as float) / k
+    glass = hud.rgba(0.04, 0.10, 0.16, 0.55)
+    rim = hud.rgba(1.0, 1.0, 1.0, 0.18)
+    ink = hud.rgba(0.92, 0.96, 1.0, 1.0)
+    amber = hud.rgba(1.0, 0.82, 0.34, 1.0)
+    shade = hud.rgba(0.0, 0.0, 0.0, 0.55)
+    body = lines(f, r)
+    stall = stall_warning(f)
+    rows = 6
+    if stall { rows = 7 }
+    turn = ring_bearing(f, r.x, r.z) / 360.0
+    distance = ring_distance_text(f, r)
+    shown = showing(p)
+    big = 42.0
+    msg_w = 0.0
+    if shown != "" {
+        msg_w = hud.measure_width(ui, shown, big * k) / k
+        if msg_w > sw - 40.0 {
+            big = big * (sw - 40.0) / msg_w
+            msg_w = sw - 40.0
+        }
+    }
+    help = HELP
+    if p.muted { help = "${HELP}   (muted)" }
+    help_w = hud.measure_width(ui, help, 12.0 * k) / k + 20.0
+    hudvg.draw(ui) {
+        group() {
+            scale(k, k)
+            // the flight's panel, top left
+            panel(12.0, 12.0, 330.0, 20.0 + 20.0 * (rows as float)) {
+                radius(8.0)
+                fill(glass)
+                stroke(1.0, rim)
+                y = 10.0
+                rest = body
+                while rest != "" {
+                    cut = string.index_of(rest, "\n")
+                    line = rest
+                    if cut >= 0 {
+                        line = string.substring(rest, 0, cut)
+                        rest = string.substring(rest, cut + 1, string.length(rest))
+                    } else {
+                        rest = ""
+                    }
+                    text(14.0, y, 14.0, line) { colour(ink) }
+                    y = y + 20.0
+                }
+                if stall {
+                    text(14.0, y, 14.0, "STALL - speed below ${fixed(model.V_STALL, 0)} m/s") { colour(amber) }
+                }
+            }
+            // the ring's bearing and distance, top right
+            panel(sw - 112.0, 12.0, 100.0, 86.0) {
+                radius(8.0)
+                fill(glass)
+                stroke(1.0, rim)
+                group() {
+                    translate(50.0, 32.0)
+                    rotate(turn)
+                    polygon() {
+                        point(0.0, 0.0 - 16.0)
+                        point(12.0, 12.0)
+                        point(0.0, 5.0)
+                        point(0.0 - 12.0, 12.0)
+                        fill(amber)
+                    }
+                }
+                text(50.0, 58.0, 14.0, distance) { centre() colour(amber) }
+            }
+            // the message, in the middle near the top
+            if shown != "" {
+                text(sw * 0.5 + 2.0, sh * 0.18 + 3.0, big, shown) { centre() colour(shade) }
+                text(sw * 0.5, sh * 0.18, big, shown) { centre() colour(hud.rgba(1.0, 1.0, 1.0, 1.0)) }
+            }
+            // the help line, at the foot
+            panel(12.0, sh - 38.0, help_w, 26.0) {
+                radius(6.0)
+                fill(hud.rgba(0.04, 0.10, 0.16, 0.45))
+                text(10.0, 6.0, 12.0, help) { colour(ink) }
+            }
+        }
+    }
+}

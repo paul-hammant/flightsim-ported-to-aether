@@ -1,0 +1,225 @@
+// flight.rings: the ring challenge (README "Ring challenge", attempts 11 and
+// 13). One glowing hoop at a time, always over land (the ground there above
+// 4 m), 500 to 900 m from the plane in any direction (the next may need a
+// 180 degree turn); if the plane is far offshore, somewhere on the island
+// instead. Its height is the plane's +-60 m, kept between 35 m over the
+// ground and 450 m. Flying through it (within RING_R of its middle) pops it:
+// +100, +500 more every fifth, the goal 10,000; the next appears at once
+// while the popped one grows and fades over 0.35 s. The hoop faces the
+// plane, so it is flown straight through.
+//
+// The challenge is a pure state over the island's heights and the dice;
+// `draw` and `show` put it in the engine (a torus from flight.shapes,
+// emissive, so the engine's bloom makes it glow).
+
+import ae3d.core
+import ae3d.core (Vec3)
+import ae3d.engine
+import flight.dice
+import flight.dice (Dice)
+import flight.island
+import flight.island (Island)
+import flight.shapes
+
+extern sin(x: float) -> float
+extern cos(x: float) -> float
+extern sqrt(x: float) -> float
+
+const RING_R = 16.0
+const RING_PTS = 100
+const SET_BONUS = 500
+const CH_GOAL = 10000
+const POP_TIME = 0.35
+const TWO_PI = 6.28318530717959
+
+// What passing a ring said.
+const SAID_NOTHING = 0
+const SAID_RING = 1
+const SAID_SET = 2
+const SAID_GOAL = 3
+
+struct Rings {
+    score: int
+    rings: int
+    done: bool
+    x: float          // the ring's middle
+    y: float
+    z: float
+    facing: Vec3      // toward the plane when it appeared
+    pop_t: float      // seconds since the last pop; past POP_TIME none
+    pop_x: float
+    pop_y: float
+    pop_z: float
+    pop_facing: Vec3
+    said: int
+    dice: ptr         // *Dice
+    island: ptr       // *Island
+    hoop: ptr         // *Model, once drawn
+    popped: ptr       // *Model
+}
+
+clampf(v: float, a: float, b: float) -> float {
+    if v < a { return a }
+    if v > b { return b }
+    return v
+}
+
+rings(isl: *Island, seed: int) -> *Rings {
+    r = heap.new(Rings)
+    r.island = isl as ptr
+    r.dice = dice.dice(seed) as ptr
+    r.hoop = null
+    r.popped = null
+    r.pop_t = POP_TIME + 1.0
+    r.facing = core.vec3(0.0, 0.0, 1.0)
+    r.pop_facing = core.vec3(0.0, 0.0, 1.0)
+    r.said = SAID_NOTHING
+    return r
+}
+
+over_land(r: *Rings, x: float, z: float) -> bool {
+    return island.terrain(r.island as *Island, x, z) > 4.0
+}
+
+// Where the next ring stands, from a plane at (px, pz): the first of 80
+// spots 500 to 900 m away in any direction that is over land; else the
+// first of 80 on the island (within 1,300 m of (0, 250)); else (0, 300).
+spot(r: *Rings, px: float, pz: float) -> Vec3 {
+    d = r.dice as *Dice
+    i = 0
+    while i < 80 {
+        a = dice.roll(d) * TWO_PI
+        far = 500.0 + dice.roll(d) * 400.0
+        x = px + sin(a) * far
+        z = pz - cos(a) * far
+        if over_land(r, x, z) { return core.vec3(x, 0.0, z) }
+        i = i + 1
+    }
+    i = 0
+    while i < 80 {
+        a = dice.roll(d) * TWO_PI
+        far = dice.roll(d) * 1300.0
+        x = sin(a) * far
+        z = 250.0 + cos(a) * far
+        if over_land(r, x, z) { return core.vec3(x, 0.0, z) }
+        i = i + 1
+    }
+    return core.vec3(0.0, 0.0, 300.0)
+}
+
+// A new ring for a plane at (px, py, pz).
+next_ring(r: *Rings, px: float, py: float, pz: float) {
+    s = spot(r, px, pz)
+    r.x = s.x
+    r.z = s.z
+    gy = island.terrain(r.island as *Island, s.x, s.z)
+    r.y = clampf(py + (dice.roll(r.dice as *Dice) - 0.5) * 120.0, gy + 35.0, 450.0)
+    toward = core.vec3(px - r.x, py - r.y, pz - r.z)
+    if core.v3_len(toward) < 0.001 { toward = core.vec3(0.0, 0.0, 1.0) }
+    r.facing = core.v3_normalize(toward)
+}
+
+// The ring as it is put at the given place (FLIGHT_RING), facing the plane.
+place(r: *Rings, at: Vec3, px: float, py: float, pz: float) {
+    r.x = at.x
+    r.y = at.y
+    r.z = at.z
+    r.facing = core.v3_normalize(core.vec3(px - r.x, py - r.y, pz - r.z))
+}
+
+// The challenge from the start, a ring for a plane at (px, py, pz).
+reset(r: *Rings, px: float, py: float, pz: float) {
+    r.score = 0
+    r.rings = 0
+    r.done = false
+    r.pop_t = POP_TIME + 1.0
+    next_ring(r, px, py, pz)
+}
+
+distance(r: *Rings, px: float, py: float, pz: float) -> float {
+    dx = r.x - px
+    dy = r.y - py
+    dz = r.z - pz
+    return sqrt(dx * dx + dy * dy + dz * dz)
+}
+
+// dt seconds with the plane at (px, py, pz): the pop's clock, and a pass.
+update(r: *Rings, px: float, py: float, pz: float, dt: float) {
+    r.said = SAID_NOTHING
+    r.pop_t = r.pop_t + dt
+    if distance(r, px, py, pz) < RING_R {
+        r.rings = r.rings + 1
+        r.score = r.score + RING_PTS
+        r.said = SAID_RING
+        if r.rings % 5 == 0 {
+            r.score = r.score + SET_BONUS
+            r.said = SAID_SET
+        }
+        if r.score >= CH_GOAL && !r.done {
+            r.done = true
+            r.said = SAID_GOAL
+        }
+        r.pop_x = r.x
+        r.pop_y = r.y
+        r.pop_z = r.z
+        r.pop_facing = r.facing
+        r.pop_t = 0.0
+        next_ring(r, px, py, pz)
+    }
+}
+
+popping(r: *Rings) -> bool { return r.pop_t <= POP_TIME }
+
+// The popped hoop's size and alpha at its clock.
+pop_scale(r: *Rings) -> float { return 1.0 + r.pop_t * 2.2 }
+pop_alpha(r: *Rings) -> float { return clampf(1.0 - r.pop_t / POP_TIME, 0.0, 1.0) }
+
+// What to say for what happened.
+news_text(r: *Rings) -> string {
+    if r.said == SAID_GOAL { return "CHALLENGE COMPLETE - ${CH_GOAL} POINTS!" }
+    if r.said == SAID_SET { return "RING ${r.rings} - SET BONUS +${SET_BONUS}!" }
+    if r.said == SAID_RING { return "+${RING_PTS}" }
+    return ""
+}
+
+news_time(r: *Rings) -> float {
+    if r.said == SAID_GOAL { return 6.0 }
+    if r.said == SAID_SET { return 2.0 }
+    return 0.9
+}
+
+// ── In the engine ──────────────────────────────────────────────────────
+
+hoop_model(e: *Engine, name: string) -> *Model {
+    m = shapes.solid(e, name, 0xffb300, 0.4) {
+        torus(RING_R, 1.4, 12, 40)
+    }
+    core.model_set_emissive(m, 1.0, 0.19, 0.0, core.env_float("FLIGHT_RING_GLOW", 1.6))
+    return m
+}
+
+draw(r: *Rings, e: *Engine) {
+    r.hoop = hoop_model(e, "Ring") as ptr
+    r.popped = hoop_model(e, "Ring popped") as ptr
+    core.model_set_alpha(r.popped as *Model, 0.0)
+    show(r)
+}
+
+// The hoops where the challenge has them.
+show(r: *Rings) {
+    if r.hoop == null { return }
+    h = r.hoop as *Model
+    core.model_set_position(h, r.x, r.y, r.z)
+    core.model_set_rotation(h, core.quat_from_to(core.vec3(0.0, 0.0, 1.0), r.facing))
+    p = r.popped as *Model
+    if popping(r) {
+        s = pop_scale(r)
+        core.model_set_position(p, r.pop_x, r.pop_y, r.pop_z)
+        core.model_set_rotation(p, core.quat_from_to(core.vec3(0.0, 0.0, 1.0), r.pop_facing))
+        core.model_set_scale(p, s, s, s)
+        core.model_set_alpha(p, pop_alpha(r))
+    } else {
+        core.model_set_alpha(p, 0.0)
+        core.model_set_position(p, r.x, 0.0 - 500.0, r.z)
+    }
+}
