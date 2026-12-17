@@ -28,3 +28,20 @@ sphere (the canopy), a disc (the prop's blur) and a torus (the ring).
 Amberwick's #6, again: `engine.default_input()` is not exported, so
 tests/test_controls.ae makes an engine without running it and reads its input
 to check the flight's action names against the engine's.
+
+## 4. A synth LFO's rate cannot be moved live
+
+`ae3d.synth`'s `lfo(hz, depth)` fixes its rate when the voice is made:
+`set()` moves the stage's own value, `set_pitch()` every oscillator's (and
+FM source's) frequency, but not an LFO's rate, and the stage type that holds
+the LFO is not exported (`dsp.lfo_set_rate` exists underneath). The
+original's prop chop is the drone's gain moved by a sawtooth LFO at 0.25 x
+the revs, so its rate follows the throttle.
+
+- **Workaround:** `flight.voice` makes the chop as an FM pair (carrier at the
+  revs, modulator at 0.25 x, index 1.6), whose frequencies follow
+  `set_pitch` like the drone's; it puts sidebands at f +- f/4 round the drone,
+  as amplitude modulation at f/4 does. tests/test_voice.ae finds them in the
+  rendered sound.
+- **In ae3d:** an LFO rate that follows the voice's pitch (`lfo(..., pitched)`),
+  or `set_rate(v, tag, hz)`.

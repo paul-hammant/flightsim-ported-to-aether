@@ -7,6 +7,9 @@
 import std.spec
 import flight.island
 import flight.runway
+import flight.scenery
+import flight.scenery (Tree)
+import std.list
 
 extern sqrt(x: float) -> float
 
@@ -131,6 +134,32 @@ grid(fw: @keep ptr) {
     }
 }
 
+trees(fw: @keep ptr) {
+    spec.describe(fw, "the trees' places") {
+        isl = island.island(42)
+        found = scenery.spots(isl)
+        n = list.size(found)
+        spec.it("650 of them") callback { spec.assert_eq(n, 650) }
+        spec.it("on ground between 3.5 and 15 m, clear of the runway, not steep") callback {
+            bad = 0
+            k = 0
+            while k < n {
+                t = list.get_raw(found, k) as *Tree
+                h = island.terrain(isl, t.x, t.z)
+                if h < 3.5 || h > 15.0 { bad = bad + 1 }
+                if t.x > 0.0 - 150.0 && t.x < 150.0 && t.z > 0.0 - 200.0 && t.z < 820.0 { bad = bad + 1 }
+                if t.size < 0.7 || t.size > 1.5 { bad = bad + 1 }
+                k = k + 1
+            }
+            spec.assert_eq(bad, 0)
+        }
+        spec.it("standing on the ground as drawn") callback {
+            t = list.get_raw(found, 17) as *Tree
+            spec.assert_near(t.y, island.height(isl, t.x, t.z), 0.000001)
+        }
+    }
+}
+
 extern sin(x: float) -> float
 extern cos(x: float) -> float
 island_sin(a: float) -> float { return sin(a) }
@@ -142,5 +171,6 @@ main() {
     plateau(fw)
     coast(fw)
     grid(fw)
+    trees(fw)
     return spec.run_summary(fw)
 }

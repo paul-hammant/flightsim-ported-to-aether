@@ -27,7 +27,7 @@ afternoon(hour: float) -> *Palette {
             tint(core.env_float("FLIGHT_TINT_R", 0.45), core.env_float("FLIGHT_TINT_G", 0.65), core.env_float("FLIGHT_TINT_B", 0.95), core.env_float("FLIGHT_TINT", 0.45))
             fog(core.env_float("FLIGHT_FOG_R", 0.50), core.env_float("FLIGHT_FOG_G", 0.56), core.env_float("FLIGHT_FOG_B", 0.70))
             fog_range(600.0, core.env_float("FLIGHT_FOG_END", 3600.0))
-            look(1.0, 1.0, 1.0, 1.08, 1.02)
+            look(1.0, 1.0, 1.0, 1.0, 1.02)
         }
     }
 }

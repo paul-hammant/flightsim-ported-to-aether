@@ -133,6 +133,9 @@ spectrum(fw: @keep ptr) {
         spec.it("a partial at 2.02 x, not on the saw's harmonics") callback {
             spec.assert_true(power(buf, frames, 202.0) > 20.0 * power(buf, frames, 185.0), "202 Hz against 185 Hz")
         }
+        spec.it("the saw's harmonics: its third, at 3 x") callback {
+            spec.assert_true(power(buf, frames, 300.0) > 0.03 * power(buf, frames, 100.0), "300 Hz against 100 Hz")
+        }
         spec.it("the chop's sidebands at 0.75 x and 1.25 x") callback {
             off = power(buf, frames, 110.0)
             spec.assert_true(power(buf, frames, 75.0) > 20.0 * off, "75 Hz against 110 Hz")

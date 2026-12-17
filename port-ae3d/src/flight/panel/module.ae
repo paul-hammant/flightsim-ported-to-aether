@@ -201,8 +201,8 @@ draw(p: *Panel, e: *Engine, f: *Flight, r: *Rings) {
             }
             // the message, in the middle near the top
             if shown != "" {
-                text(sw * 0.5 + 2.0, sh * 0.18 + 3.0, big, shown) { centre() colour(shade) }
-                text(sw * 0.5, sh * 0.18, big, shown) { centre() colour(hud.rgba(1.0, 1.0, 1.0, 1.0)) }
+                text(sw * 0.5 + 2.0, sh * 0.25 + 3.0, big, shown) { centre() colour(shade) }
+                text(sw * 0.5, sh * 0.25, big, shown) { centre() colour(hud.rgba(1.0, 1.0, 1.0, 1.0)) }
             }
             // the help line, at the foot
             panel(12.0, sh - 38.0, help_w, 26.0) {

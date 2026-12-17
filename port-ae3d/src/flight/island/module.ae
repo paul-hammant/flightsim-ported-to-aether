@@ -37,6 +37,9 @@ const GROUND_TEXTURE = "propflight://ground"
 // Perlin's 2D noise runs to about +-0.9 with an rms of 0.25; the original's
 // simplex to +-1 with about 0.35. Scaled so the hills come out as tall.
 const NOISE_SCALE = 1.4
+// The mountains' fBm a little wider still, held to +-1 after the octaves
+// are summed: the original's island has rock and snow on its tops.
+const FBM_SCALE = 2.2
 
 struct Island {
     seed: int
@@ -71,13 +74,13 @@ base(isl: *Island, x: float, z: float) -> float {
     sum = 0.0
     o = 0
     while o < 4 {
-        h = h + n2(isl, x * freq, z * freq) * amp
+        h = h + noise.noise2(isl.perlin as *Perlin, x * freq, z * freq) * FBM_SCALE * amp
         sum = sum + amp
         amp = amp * 0.52
         freq = freq * 2.15
         o = o + 1
     }
-    h = h / sum
+    h = clampf(h / sum, 0.0 - 1.0, 1.0)
     up = h
     if up < 0.0 { up = 0.0 }
     m = 2.4 + pow(up, 1.35) * 48.0                                        // mountains, on an inland floor

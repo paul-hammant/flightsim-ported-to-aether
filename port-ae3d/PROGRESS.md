@@ -136,3 +136,69 @@ Build, play, look:
   against a broken copy (about 40 mutants; three tests were strengthened
   after mutants survived them: the height spread, the offshore fallback,
   the seed).
+
+## Phase 6: scenery (done)
+
+- `flight.scenery`: 650 trees by the original's rules and generator (ground
+  3.5 to 15 m, not steep, clear of the runway's area, 0.7 to 1.5 x, turned at
+  random), a tapered trunk and a flat-shaded cone from `flight.shapes`, one
+  instanced model each, made instanced before being added (Amberwick's GL
+  gap). They stand on the ground as drawn.
+- The clouds are the engine's (`engine_set_clouds`), their shadows crossing
+  the island (`engine_set_cloud_shadows`); the original's 42 sprite groups
+  are not rebuilt.
+- The island had too little relief against the original's shots (5% over
+  20 m): the mountains' fBm now uses the Perlin noise at 2.2 x, summed, then
+  held to +-1 (rock and snow on the tops, highest 42 to 52 m over six seeds);
+  the other noises stay at 1.4 x clamped. The grade's saturation is back to
+  1.0 (the grass read too saturated).
+- Shots: shots/p6-landscape (seed 14, from where the original's
+  landscape.png was taken), -vk and -gl. Against screenshots/landscape.png:
+  the same kind of island (green lowland, rock and snow tops, the coast and
+  sea beyond, trees), our sky's horizon greyer, no inland lakes (the
+  original's shot predates attempt 8's inland floor, which removes them).
+- tests/test_island.ae grows three cases for the trees' places (650; every
+  rule; on the drawn ground), each seen failing.
+
+## Phase 7: sound (done, not listened to)
+
+- `flight.voice` (`ae3d.synth`): the drone (saw at the revs), the square
+  partial at 2.02 x, the chop (FM pair at 0.25 x, ENGINE_GAPS #4), the wind
+  (white noise through 500 Hz); revs 45 + throttle x 85 + min(speed, 40) x
+  0.7; levels 0.04 + throttle x 0.10 and min(speed, 40) / 40 x 0.05; both 0
+  muted (M, pad Back, `FLIGHT_MUTE=1`) or crashed; every change glided.
+  The help line says "(muted)" when muted.
+- tests/test_voice.ae (12): the numbers, the silence, the pitch, and the
+  rendered spectrum (Goertzel at 100 Hz revs: the saw's third, the 202 Hz
+  partial, the 75 and 125 Hz sidebands); each seen failing.
+- **Not listened to by a person.** Every run here was silent
+  (`AE3D_AUDIO=0`); the suite measures the parameters and the spectrum only.
+
+## Phase 8: demos, coverage, polish
+
+- `flight.demos`: the demos as one table (a builder block each): 1 take-off
+  and climb, 2 seeks the rings and flies through them, 3 glides down onto
+  the grass beside the runway, flares and brakes, 4 dives into a crash and
+  the reset, 5 the stall and the way out, 6 take-off and a climbing left
+  turn. Hands (throttle, pitch, roll, brake) and three that fly by what they
+  see (hold_pitch, hold_speed, hold_sink with a flare, seek_rings). A demo
+  gives the same Controls as the keys, so it flies the real model;
+  `FLIGHT_DEMO=n` prints its words.
+- tests/test_demos.ae (13): the table, and each demo flown over the island
+  of seed 42: 1 airborne at 3.0 s; 2 four rings in two minutes; 3 lands at
+  0.74 m/s down and stops; 4 crashes at 4.55 s and resets; 5 stalls at 2.8 s
+  and flies out level above 21 m/s. Each case seen failing against a broken
+  plan (two mutants, the nose-down push in demo 5 and the take-over guard,
+  change nothing a run can see).
+- Shots: shots/p8-demo2 (through a ring, +100), p8-demo3 (landed on the
+  grass), p8-demo4 (crashed), p8-demo5 (nearing the stall at 375 m), -vk and
+  -gl; the renderers agree. The big message moved down to a quarter of the
+  height (the LANDED line ran over the panel).
+- `coverage.sh`: Amberwick's, the game run through the six demos and four
+  debug starts.
+- Coverage (`./coverage.sh`): 1,509 lines; the suites run 48%, the demo
+  runs 97.7%, either 98.9%. Not run by either: `game.reset` (the R key; no
+  demo presses it) and a handful of single lines.
+- Frame rate, 1280 x 720, demo 2 over the island: Vulkan 120 fps (the vsync
+  cap; GPU shadows 1.8 ms, scene 4.3 ms), OpenGL 137 fps (shadows 2.1 ms,
+  scene 3.6 ms), 57 draws.

@@ -23,6 +23,10 @@ struct Run {
     stalled_at: float
     rings: int
     lowest_speed: float
+    crashed_at: float
+    touchdown_sink: float   // m/s down the step before the landing
+    end_speed: float
+    end_pitch: float
 }
 
 // Demo `n` flown for `seconds`; what happened.
@@ -36,11 +40,15 @@ fly(isl: *Island, n: int, seconds: float) -> *Run {
     run.airborne_at = 0.0 - 1.0
     run.stalled_at = 0.0 - 1.0
     run.lowest_speed = 1000.0
+    run.crashed_at = 0.0 - 1.0
     t = 0.0
     while t < seconds {
         c = demos.controls(p, t, f, model.idle(), r.x, r.y, r.z, runway.ground(isl, f.x, f.z))
+        sink = 0.0 - f.vy
         model.step(f, c, DT, runway.ground_fn, isl as ptr)
         rings.update(r, f.x, f.y, f.z, DT)
+        if f.said == model.SAID_LANDED { run.touchdown_sink = sink }
+        if f.said == model.SAID_CRASHED { run.crashed_at = t }
         if f.said == model.SAID_AIRBORNE && run.airborne_at < 0.0 { run.airborne_at = t }
         if f.said == model.SAID_LANDED { run.landed = run.landed + 1 }
         if f.said == model.SAID_CRASHED { run.crashed = run.crashed + 1 }
@@ -50,6 +58,9 @@ fly(isl: *Island, n: int, seconds: float) -> *Run {
         t = t + DT
     }
     run.rings = r.rings
+    run.end_speed = f.speed
+    run.end_pitch = f.pitch
+    println("    demo ${n}: airborne ${run.airborne_at} crashed ${run.crashed_at} stalled ${run.stalled_at} sink ${run.touchdown_sink} end speed ${run.end_speed} pitch ${run.end_pitch} rings ${run.rings}")
     return run
 }
 
@@ -103,13 +114,16 @@ flown(fw: @keep ptr) {
             spec.assert_eq(run.crashed, 0)
         }
         spec.it("3 lands on the grass, gently, and stops") callback {
-            run = fly(isl, 3, 60.0)
+            run = fly(isl, 3, 34.0)
             spec.assert_eq(run.landed, 1)
             spec.assert_eq(run.crashed, 0)
+            spec.assert_true(run.touchdown_sink < 1.5, "came down at ${run.touchdown_sink} m/s")
+            spec.assert_near(run.end_speed, 0.0, 0.5)
         }
         spec.it("4 crashes, and is back on the runway 3 s later") callback {
             run = fly(isl, 4, 15.0)
             spec.assert_eq(run.crashed, 1)
+            spec.assert_true(run.crashed_at < 6.0, "crashed at ${run.crashed_at} s")
             spec.assert_eq(run.resets, 1)
         }
         spec.it("5 stalls with the nose held up") callback {
@@ -127,7 +141,8 @@ flown(fw: @keep ptr) {
                 t = t + DT
             }
             spec.assert_eq(f.mode, model.AIR)
-            spec.assert_true(f.speed > model.V_STALL, "speed ${f.speed} at 30 s")
+            spec.assert_true(f.speed > model.V_STALL + 5.0, "speed ${f.speed} at 30 s")
+            spec.assert_near(f.pitch, 0.0, 0.1)
         }
         spec.it("6 turns left round the island") callback {
             p = demos.plan(6)
