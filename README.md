@@ -37,6 +37,15 @@ How to read those numbers:
 - **Tests.** About 150 deliberate breaks of the code were run to show the suites fail; suites and demo runs together run 98.9% of the lines.
 - **Not checked:** nobody has flown it with a keyboard, no gamepad was connected, and the sound was only checked by its rendered spectrum, never heard.
 
+## The builder style
+
+The port was written to Aether's [closures and builder DSL](https://github.com/aether-lang-dev/aether/blob/main/docs/closures-and-builder-dsl.md) ideal: where code describes a thing, the call site should read like a description of it, with bare setters inside a trailing block and no constructor noise or threaded parameters. How well it got there:
+
+- **Best example: the plane.** [`flight/plane`](port-ae3d/src/flight/plane/module.ae#L56-L95) builds the aircraft as five solids, each a block of the parts in it: `shapes.solid(e, "Plane white", WHITE, 0.5) { box(...) cone(...) }`, with a comment naming what each block makes. It reads as the parts list of a model kit.
+- **Also met:** [`flight/demos`](port-ae3d/src/flight/demos/module.ae#L69) is the six demos as one table, `demo(3, "glides down and lands on the grass beside the runway") { start_air(...) hold_speed(...) hold_sink(...) }`, so the table is the demos' documentation too; the HUD is laid out in `hudvg` blocks in [`flight/panel`](port-ae3d/src/flight/panel/module.ae#L158).
+- **Not used, on purpose:** the flight model, the ring placement and the island's heights are plain functions over plain values. They compute rather than describe, and a pure `step(state, controls, dt)` is easier to test than a block.
+- **Short of the ideal:** the shapes take long runs of bare numbers (`frustum(0.0, 0.0, 0.0, 0.28, 0.5, 3.6, 14, ...)`) where named setters would read better, and a few models are still set up by calls after their block (`core.model_set_pbr`, `core.model_glass`) rather than inside it.
+
 The phase-by-phase record is [`port-ae3d/PROGRESS.md`](port-ae3d/PROGRESS.md); what the engine lacked is in [`port-ae3d/ENGINE_GAPS.md`](port-ae3d/ENGINE_GAPS.md).
 
 ## Build and run the port
