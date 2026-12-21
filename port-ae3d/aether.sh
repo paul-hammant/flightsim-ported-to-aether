@@ -7,19 +7,3 @@ if ! command -v "$AE" >/dev/null 2>&1; then
   exit 1
 fi
 
-# aephysics, as the ae3d pin has it, with one fix: articulation/module.ae
-# defines articulation_dof_count twice. Aether up to v0.987 kept the first and
-# never ran the second; v0.989 refuses the file (a name declared twice is an
-# error). The copy under build/deps drops the second clause, so it behaves as
-# it always did, and aether.toml's [patch] points aephysics at it. The pin
-# itself is not touched. ENGINE_GAPS.md #7.
-PHYS_SRC=ext/ae3d/deps/aephysics
-PHYS=build/deps/aephysics
-mkdir -p "$PHYS"
-rsync -a --delete --exclude bench --exclude docs --exclude examples \
-  --exclude tests --exclude tools --exclude .git "$PHYS_SRC/" "$PHYS/"
-awk '
-  /^articulation_dof_count\(a: \*Articulation\) -> int \{/ { seen++; if (seen == 2) { skip = 1; next } }
-  skip { if ($0 ~ /^\}/) skip = 0; next }
-  { print }
-' "$PHYS_SRC/aephysics/articulation/module.ae" > "$PHYS/aephysics/articulation/module.ae"

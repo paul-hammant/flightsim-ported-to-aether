@@ -10,6 +10,10 @@ name twice and Aether v0.989 refuses it. `aether.sh` copies aephysics to
 `build/deps/aephysics` without the second definition; `aether.toml`'s
 `[patch]` points there. The pin is untouched.
 
+- **Resolved (2026-12-21):** the aephysics ae3d 940dca81 pins (73bc59bf)
+  defines it once; the copy and its `[patch]` are gone, and aephysics is
+  read from `ext/ae3d/deps/aephysics` as it stands.
+
 ## 2. The loader has no cone, no torus, no tapered cylinder, no half sphere
 
 `ae3d.loader` at the pin has cube, sphere, cylinder (about x, one radius),
