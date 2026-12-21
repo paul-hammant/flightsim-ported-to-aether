@@ -2,7 +2,7 @@
 
 The port of the three.js game in `../index.html` (design target: `../README.md`
 and `../attempts.md`; plan: `../PORTING_PLAN.md`) to ae3d, pinned as the
-submodule `ext/ae3d` at 50256be3, written in Aether (v0.989.0).
+submodule `ext/ae3d` at 50256be3 (moved to 940dca81 on 2026-12-21, see below), written in Aether (v0.989.0).
 
 Build, play, look:
 
@@ -18,7 +18,7 @@ Build, play, look:
    original simplex's range; the island's character, not its exact shape.
 3. **Gamepad:** in. The left stick pitches and banks, the triggers are the
    throttle, A brakes, the same actions as the keys.
-4. **The pin:** the same ae3d commit as Amberwick, 50256be3.
+4. **The pin:** the same ae3d commit as Amberwick, 50256be3 (re-pinned to 940dca81 on 2026-12-21).
 
 ## Phase 1: skeleton (done)
 
@@ -231,3 +231,7 @@ Build, play, look:
   sound was never heard (every run silent, `AE3D_AUDIO=0`); the R key in the
   running game is not run by any demo (the suites cover reset in the model
   and the rings, not `game.reset`).
+
+Last verified on Aether 0.1010.0, ae3d 940dca81 (2026-12-21): all 10 suites
+pass (141 cases) and `build.sh` builds `build/propflight`; the game itself was
+not run (no window or GPU on that machine). v0.989.0 stays the floor.

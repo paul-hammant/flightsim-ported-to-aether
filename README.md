@@ -14,7 +14,7 @@ Measured on one machine (Apple M6, 32 GB, macOS 27.4).
 | Runs in | a browser, over WebGL2 | its own window, on Vulkan (MoltenVK on macOS) or OpenGL 4.1 |
 | Game code | 711 lines in one file | 2,393 lines in 15 modules |
 | Tests | none (checked by driving a headless browser with real keys) | 10 suites, 159 cases, 1,500 lines |
-| Engine underneath | three.js r187 and simplex-noise, vendored (2.1 MB) | ae3d at 50256be3 (a submodule) |
+| Engine underneath | three.js r187 and simplex-noise, vendored (2.1 MB) | ae3d at 940dca81 (a submodule) |
 | Build | none: serve the folder | `./build.sh`, 35 s from clean |
 | What ships | 5 files, 2.1 MB | one 9.5 MB binary, plus ae3d's `resources/` folder at run time |
 | Memory | a 46 MB JavaScript heap, inside a browser | 425 MB resident on Vulkan, 324 MB on OpenGL (600 frames, hidden) |
@@ -50,7 +50,7 @@ The phase-by-phase record is [`port-ae3d/PROGRESS.md`](port-ae3d/PROGRESS.md); w
 
 ## Build and run the port
 
-You need Aether v0.989.0 or later on your `PATH`, and on macOS `brew install glfw molten-vk vulkan-loader`. Then:
+You need Aether v0.989.0 or later on your `PATH` (last verified on 0.1010.0, ae3d 940dca81), and on macOS `brew install glfw molten-vk vulkan-loader`. Then:
 
 ```bash
 git submodule update --init --recursive
