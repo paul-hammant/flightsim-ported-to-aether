@@ -50,7 +50,7 @@ The phase-by-phase record is [`port-ae3d/PROGRESS.md`](port-ae3d/PROGRESS.md); w
 
 ## Build and run the port
 
-You need Aether v0.989.0 or later on your `PATH` (last verified on 0.1010.0, ae3d 940dca81), and on macOS `brew install glfw molten-vk vulkan-loader`. Then:
+You need Aether v0.989.0 or later on your `PATH` (last verified on 0.1020.0, ae3d 940dca81), and on macOS `brew install glfw molten-vk vulkan-loader`. Then:
 
 ```bash
 git submodule update --init --recursive
