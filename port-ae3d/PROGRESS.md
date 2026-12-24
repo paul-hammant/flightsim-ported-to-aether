@@ -232,7 +232,9 @@ Build, play, look:
   running game is not run by any demo (the suites cover reset in the model
   and the rings, not `game.reset`).
 
-Last verified on Aether 0.1020.0 (2026-12-23, tracking-only, no source change;
+Last verified on Aether 0.1023.0 (2026-12-24, tracking-only, no source change;
+all suites pass, `build.sh` builds, the game not run). Before that, on Aether
+0.1020.0 (2026-12-23, tracking-only, no source change;
 all suites pass, `build.sh` builds, the game not run). Before that, on Aether
 0.1010.0, ae3d 940dca81 (2026-12-21): all 10 suites
 pass (141 cases) and `build.sh` builds `build/propflight`; the game itself was
